@@ -10,6 +10,9 @@
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "tflm_ops.h"
+#include "op_profiler.h"
+
+#include <new>
 
 extern void reset_profile_state();
 extern void print_profile_summary();
@@ -25,6 +28,17 @@ extern void print_profile_summary();
 namespace {
 
 alignas(16) uint8_t tensor_arena[TENSOR_ARENA_SIZE];
+
+#if defined(OP_PROFILE) && OP_PROFILE
+// Pas d'objet global à constructeur : le linker script ne garde pas
+// .init_array, la vtable ne serait jamais posée. Construction à l'exécution.
+alignas(OpProfiler) uint8_t g_op_profiler_buf[sizeof(OpProfiler)];
+OpProfiler* g_op_profiler = nullptr;
+const char* const kProfileDetail[] = {"FULLY_CONNECTED", "BATCH_MATMUL"};
+#define OP_PROFILER_PTR (g_op_profiler = new (g_op_profiler_buf) OpProfiler())
+#else
+#define OP_PROFILER_PTR nullptr
+#endif
 
 void print_duration(uint64_t cycles) {
   printf("Cycles: ");
@@ -54,7 +68,8 @@ void tflm_run_inference(void) {
   tflm_register_project_ops(&resolver);
 
   tflite::MicroInterpreter interpreter(model, resolver, tensor_arena,
-                                       sizeof(tensor_arena));
+                                       sizeof(tensor_arena), nullptr,
+                                       OP_PROFILER_PTR);
   if (interpreter.AllocateTensors() != kTfLiteOk) {
     printf("AllocateTensors failed.\n");
     return;
@@ -79,6 +94,9 @@ void tflm_run_inference(void) {
     model_io_prepare_input(input_1, sample_index);
 
     printf("Running inference...\n");
+#if defined(OP_PROFILE) && OP_PROFILE
+    g_op_profiler->Reset();
+#endif
     uint64_t start_cycles = perf_get_mcycle64();
     TfLiteStatus status = interpreter.Invoke();
     uint64_t cycles = perf_get_mcycle64() - start_cycles;
@@ -97,6 +115,10 @@ void tflm_run_inference(void) {
         
     model_io_verify_output(output, sample_index);
     print_duration(cycles);
+#if defined(OP_PROFILE) && OP_PROFILE
+    g_op_profiler->Print(cycles, kProfileDetail,
+                        sizeof(kProfileDetail) / sizeof(kProfileDetail[0]));
+#endif
   }
 
   print_profile_summary();
