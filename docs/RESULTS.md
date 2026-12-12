@@ -1,0 +1,104 @@
+# Measured results
+
+All numbers below come from real runs. Board runs use the five golden test cases
+of the platform (`make prog && make run`, Arty A7-100T, 65 MHz). Cycle counts
+are the platform's `mcycle` measurement around `interpreter.Invoke()`.
+Unmeasured entries are marked `[NOT RUN YET]`.
+
+## 1. Latency
+
+| Version | Hardware | Software | Correct | Total cycles (5 samples) | Per inference |
+|---|---|---|---|---|---|
+| CPU only (specification's example output) | stock | stock | 5/5 | 263,170,316,212 | ~52.63 G cycles (~809.8 s) |
+| v1 (board, OP_PROFILE on) | GEMM NPU (bitstream v1, WNS -0.145 ns: not valid for submission) | plan + fast CPU kernels | 5/5 PASS | 3,695,158,761 | 738.3-739.6 M cycles (~11.4 s) |
+| **v3 (board, OP_PROFILE on)** | GEMM NPU + elementwise engine + row sums (bitstream v3) | plan (incl. index-0-only) + NPU elementwise + fast kernels | **5/5 PASS** | **399,313,584** | **79.68-80.43 M cycles (~1.23 s)** |
+| v3 (board, graded configuration, no profiler) | same | same | [NOT RUN YET] | [NOT RUN YET] | [NOT RUN YET] |
+
+Speed-up of v3 over the CPU-only template: 263,170,316,212 / 399,313,584 = **659x**
+(v1 to v3: 9.25x). Board log of v3: 13 Dec 2026, bitstream v3 + software of the
+same day (OP_PROFILE on; the graded build without the profiler is expected to be
+slightly faster, not measured yet).
+
+## 2. Per-operator profile
+
+### v1 (test case 0, 739.6 M cycles; GEMMs on the NPU, elementwise on the CPU)
+
+| Operator | Calls | Cycles | Share |
+|---|---|---|---|
+| MUL | 60 | 244,787,254 | 33.0 % |
+| ADD | 67 | 209,537,452 | 28.3 % |
+| SQUARED_DIFFERENCE | 17 | 87,321,154 | 11.8 % |
+| SUB | 18 | 85,692,648 | 11.5 % |
+| MEAN | 34 | 25,674,496 | 3.4 % |
+| SOFTMAX | 8 | 25,130,861 | 3.3 % |
+| FULLY_CONNECTED | 50 | 24,880,667 | 3.3 % |
+| BATCH_MATMUL | 16 | 16,990,100 | 2.2 % |
+| TRANSPOSE | 32 | 9,135,098 | 1.2 % |
+| RESHAPE | 33 | 7,424,265 | 1.0 % |
+| RSQRT | 17 | 1,724,812 | 0.2 % |
+| TANH | | 427,595 | |
+| GATHER | | 262,373 | |
+
+Static plan (v1 software): 26 constant tensors, 12 row-identical tensors, 64 dead
+operators, 7 constant operators. This profile motivated the elementwise engine:
+the four elementwise operators were 84.6 % of the remaining time.
+
+### v3 (test case 0, 80.43 M cycles; profiled total 79.90 M = 99.3 % of Invoke)
+
+| Operator | Calls | Cycles | Share | Runs on |
+|---|---|---|---|---|
+| FULLY_CONNECTED | 50 | 21,871,666 | 27.1 % | NPU (GEMM) |
+| SOFTMAX | 8 | 19,047,280 | 23.6 % | CPU (exact tables) |
+| BATCH_MATMUL | 16 | 12,189,804 | 15.1 % | NPU (GEMM) + NPU transposes |
+| MEAN | 34 | 8,875,273 | 11.0 % | CPU, NPU row sums |
+| MUL | 60 | 4,945,120 | 6.1 % | NPU (EW) |
+| ADD | 67 | 4,609,092 | 5.7 % | NPU (EW) |
+| TRANSPOSE | 32 | 2,338,908 | 2.9 % | NPU copies / CPU |
+| RESHAPE | 33 | 1,979,584 | 2.4 % | NPU copies / CPU |
+| SUB | 18 | 1,615,620 | 2.0 % | NPU (EW) |
+| SQUARED_DIFFERENCE | 17 | 1,552,382 | 1.9 % | NPU (EW) |
+| TANH | 1 | 426,731 | 0.5 % | CPU (stock) |
+| GATHER | 1 | 263,562 | 0.3 % | CPU (stock) |
+| RSQRT | 17 | 94,288 | 0.1 % | CPU (table) |
+| QUANTIZE, CAST, STRIDED_SLICE, DEQUANTIZE | 4 | 91,812 | 0.1 % | CPU (stock) |
+
+NPU counters per inference (identical for the 5 cases): GEMM 182 RUNs (32 with
+staged operands), 0 CPU fallbacks, 2,387,421 k MAC, NPU busy 21,977 k cycles;
+elementwise 130 EWRUNs, 8,683 k elements, engine busy 8,841 k cycles. Static
+plan: 26 constant tensors, 12 row-identical tensors, 43 index-0-only tensors,
+62 operators skipped and 7 filled per inference.
+
+Remaining CPU-bound work: SOFTMAX (23.6 %) and MEAN (11.0 %) are the next
+targets (the split of MEAN's cost between row sums and the per-row rescale has
+not been measured).
+
+## 3. Simulation estimates (Verilator, DDR3-like memory model)
+
+Not board measurements; used to size the design.
+
+* Elementwise engine: about 1 element per cycle (about 64-65 k cycles per 64 k
+  elements, about 125.7 k cycles per 125 k elements); all elementwise jobs of
+  one inference about 7.9 M cycles.
+* GEMM path: all FULLY_CONNECTED and BATCH_MATMUL RUNs of one inference about
+  28.6 M cycles (before the static plan removes the dead and row-identical work).
+
+## 4. Host check (software, bit-exact)
+
+`make -C Platform/sw/host check`: 5/5 public inputs PASS and 100/100 random
+inputs bit-identical to the stock TFLM kernels (software of the v3 board run; static plan:
+26 constant tensors, 12 row-identical tensors, 43 index-0-only tensors, 64 dead
+operators, 7 constant operators).
+
+## 5. Implementation (Vivado 2024.1, post-route, 65 MHz)
+
+| Bitstream | Content | WNS (ns) | WHS (ns) | SoC LUT | SoC FF | SoC BRAM tiles | NPU LUT | NPU FF | NPU RAMB36 / RAMB18 | NPU DSP |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v1 | GEMM NPU | -0.145 | | | | | | | | |
+| v1b | GEMM NPU + local reset synchroniser | +0.025 | +0.013 | 34,485 (54.4 %) | 35,948 | 67 | 5,879 | 5,247 | 48 / - | 137 |
+| v2 | + elementwise engine | +0.385 | +0.013 | 36,439 (57.5 %) | 36,935 | 70 | 7,843 | 6,234 | 50 / 2 | 145 |
+| **v3** | + row sums (SUMRD) | **+0.211** | +0.013 | 36,396 (57.4 %) | 37,031 (29.2 %) | 71 (52.6 %) | 7,780 | 6,330 | 51 / 2 | 145 |
+
+Neither limiting path is in the NPU. In v3 the worst slack is the recovery check
+of the CPU's reset net (`cpu_psr` to the CPU register file, 7.0 ns of routing);
+in v2 it was a CPU pipeline path (16 logic levels, 14.8 ns of the 15.385 ns
+period). A higher clock (70 MHz) would therefore need CPU changes.

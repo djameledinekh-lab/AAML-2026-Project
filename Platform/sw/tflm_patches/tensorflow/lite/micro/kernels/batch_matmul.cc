@@ -12,6 +12,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
+//----------------------------------------------------------------------------//
+// AAML 2026 final project (Team 3): patched copy of the course's kernel.      //
+// Changes are marked "AAML:"; the int8 GEMM itself goes to the NPU in        //
+// reference/batch_matmul.h. Here: skip dead ops (static plan, bert_plan.h)   //
+// and the constant-left-operand shortcut (fast_ops.h).                       //
+//----------------------------------------------------------------------------//
 
 #include "tensorflow/lite/kernels/internal/reference/batch_matmul.h"
 
@@ -27,6 +33,7 @@ limitations under the License.
 #include "tensorflow/lite/kernels/kernel_util.h"
 #include "tensorflow/lite/micro/kernels/kernel_util.h"
 #include "tensorflow/lite/micro/micro_log.h"
+#include "kernel_hooks.h"  // AAML: plan + fast paths
 
 namespace tflite {
 namespace {
@@ -258,6 +265,11 @@ TfLiteStatus TransposeRowsColumns(const TfLiteEvalTensor& tensor_in,
     TransposeRowsColumnsImpl<float>(tensor_in, tensor_out);
     return kTfLiteOk;
   } else if (tensor_in.type == kTfLiteInt8) {
+    // AAML: large int8 tensors are transposed by the NPU (identity GEMM).
+    if (fast_ops::TransposeLast2Int8(tflite::micro::GetTensorShape(&tensor_in),
+                                     tflite::micro::GetTensorData<int8_t>(&tensor_in),
+                                     tflite::micro::GetTensorData<int8_t>(tensor_out)))
+      return kTfLiteOk;
     TransposeRowsColumnsImpl<int8_t>(tensor_in, tensor_out);
     return kTfLiteOk;
   } else if (tensor_in.type == kTfLiteInt16) {
@@ -475,6 +487,43 @@ TfLiteStatus BatchMatMulEval(TfLiteContext* context, TfLiteNode* node) {
 
   bool adj_y = op_context.params->adj_y;
   bool adj_x = op_context.params->adj_x;
+
+  // AAML: dead op -> nothing; constant output -> fill (static plan).
+  if (BertPlanHandle(node, output)) return kTfLiteOk;
+
+  // AAML: left operand constant for any input (softmax of a constant row):
+  // every output row is the same scaled column sum of the right operand.
+  int8_t c_lhs = 0;
+  int row0_axis = -1;
+  if (lhs->type == kTfLiteInt8 && !adj_x && op_data->quantization != nullptr &&
+      orig_lhs_shape.DimensionsCount() >= 2 &&
+      orig_rhs_shape.DimensionsCount() == orig_lhs_shape.DimensionsCount() &&
+      BertPlanGetConst(node->inputs->data[kInputLhsTensor], &c_lhs)) {
+    const int r = orig_lhs_shape.DimensionsCount();
+    const int m = orig_lhs_shape.Dims(r - 2);
+    const int k = orig_lhs_shape.Dims(r - 1);
+    const int n = adj_y ? orig_rhs_shape.Dims(r - 2) : orig_rhs_shape.Dims(r - 1);
+    const int batches = orig_lhs_shape.FlatSize() / (m * k);
+    // Rows 1..m-1 of each batch are written only if somebody reads them:
+    // skipped when only index 0 of the row axis (rank - 2) is read
+    // (bert_plan.h, 4.).
+    const bool row0_only =
+        BertPlanRow0Only(node->outputs->data[0], &row0_axis) && row0_axis == r - 2;
+    if (orig_rhs_shape.FlatSize() == batches * k * n &&
+        tflite::micro::GetTensorShape(output).FlatSize() == batches * m * n &&
+        fast_ops::BatchMatMulConstLhsInt8(
+            c_lhs, batches, m, k, n, tflite::micro::GetTensorData<int8_t>(rhs),
+            adj_y, -op_data->quantization->lhs_zero_point,
+            -op_data->quantization->rhs_zero_point,
+            op_data->quantization->output_multiplier,
+            op_data->quantization->output_shift,
+            op_data->quantization->output_zero_point,
+            op_data->quantization->output_activation_min,
+            op_data->quantization->output_activation_max,
+            tflite::micro::GetTensorData<int8_t>(output),
+            !row0_only))
+      return kTfLiteOk;
+  }
 
   // Compress BatchMatMul when third from last RHS dimension is one.
   int32_t rhs_dims_count = orig_rhs_shape.DimensionsCount();
