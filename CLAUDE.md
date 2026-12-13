@@ -30,8 +30,8 @@ Platform/sw/tflm_patches/            patched TFLM kernels (copied over TFLM at b
 Platform/sw/host/                    PC build of the model for bit-exact checks
 Platform/sw/app/tflm_runner.cc       attaches the static plan; prints NPU stats
 docs/                                design documents and measured results
-presentation/                        slides, briefing and opening speech (LaTeX; to be added)
-submission/                          the files uploaded to E3 (repo link; slides PDF to be added)
+presentation/                        slides, briefing and spoken text (LaTeX + PDF; presentation/README.md)
+submission/                          the files uploaded to E3 (repo link, slides PDF)
 ```
 
 ## How to build and check
@@ -56,3 +56,10 @@ submission/                          the files uploaded to E3 (repo link; slides
   (SUMRD, funct3 3, exists from the v3 bitstream on; see `docs/RESULTS.md`).
 * Measured numbers go into `docs/RESULTS.md` with the bitstream/software version
   they belong to; nothing unmeasured is reported as measured.
+* No small zero-initialised globals in our code. GCC puts objects of at most
+  8 bytes in `.sbss`, and the platform's `crt0.s` zeroes only `.bss`
+  (`__bss_start`..`__bss_end` in `runtime/linker.ld`), so a `.sbss` variable
+  starts with whatever the previous program left in DDR3. Put such state in a
+  larger struct (as `bert_plan.cc` and `fast_ops.cc` do). Check a build with
+  `riscv64-unknown-elf-objdump -t build/sw/main.elf | grep sbss`: only the
+  template's, TFLM's and newlib's variables may appear.

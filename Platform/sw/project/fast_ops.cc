@@ -504,16 +504,29 @@ bool MeanLastAxisInt8(const int8_t* in, int rows, int depth, int8_t* out,
 // TRANSPOSE keeping the last axis
 // --------------------------------------------------------------------------
 namespace {
-// Identity matrix for NPU copies: g_ident[n][k] = (n == k), built for the
-// current run length (K = N = run <= 128).
-alignas(16) int8_t g_ident[128 * 128];
-int g_ident_n = 0;
+// Identity matrix for NPU copies: m[n][k] = (n == k), built for the current
+// run length n (K = N = run <= 128).
+//
+// The size `n` lives in the same struct as the matrix ON PURPOSE. A lone
+// `int g_ident_n = 0;` is a 4-byte object, which GCC puts in .sbss (small
+// data: objects of at most 8 bytes), and this platform's crt0 zeroes only
+// .bss (__bss_start..__bss_end in runtime/linker.ld). .sbss is placed after
+// __bss_end, so it starts with whatever the previous program left in DDR3.
+// If that leftover equals the requested n, BuildIdentity() returns without
+// building the matrix (still all zeros) and every NPU copy writes zeros.
+// Inside this 16 KiB struct, `n` is in .bss and starts at 0, as C++ requires.
+// Same rule as bert_plan.cc: no small zero-initialised globals.
+struct IdentityMatrix {
+  alignas(16) int8_t m[128 * 128];  // the matrix, rows of n bytes
+  int n;                            // size it is built for; 0 = not built
+};
+IdentityMatrix g_ident;
 
 void BuildIdentity(int n) {
-  if (g_ident_n == n) return;
-  memset(g_ident, 0, sizeof(g_ident));
-  for (int i = 0; i < n; ++i) g_ident[i * n + i] = 1;
-  g_ident_n = n;
+  if (g_ident.n == n) return;                 // already built for this size
+  memset(g_ident.m, 0, sizeof(g_ident.m));
+  for (int i = 0; i < n; ++i) g_ident.m[i * n + i] = 1;
+  g_ident.n = n;
 }
 
 // Copies `rows` runs of `run` bytes, run r read at a + r * lda and written to
@@ -526,7 +539,7 @@ void BuildIdentity(int n) {
 bool NpuStridedCopy(const int8_t* a, int lda, int8_t* c, int ldc, int rows, int run) {
   NpuGemmParams q;
   q.a = a; q.lda = lda;
-  q.b = g_ident; q.ldb = run;
+  q.b = g_ident.m; q.ldb = run;
   q.c = c; q.ldc = ldc;
   q.bias = nullptr;
   q.m = rows; q.n = run; q.k = run;
@@ -551,7 +564,7 @@ bool TransposeLast2Int8(const RuntimeShape& shape, const int8_t* in, int8_t* out
     // bytes): C'[c][r] = in[r][c]. NpuGemmAny stages the R-byte output rows
     // through an aligned buffer when R is not a multiple of 16.
     NpuGemmParams q;
-    q.a = g_ident; q.lda = C;
+    q.a = g_ident.m; q.lda = C;
     q.b = in + b * R * C; q.ldb = C;
     q.c = out + b * R * C; q.ldc = R;
     q.bias = nullptr;
