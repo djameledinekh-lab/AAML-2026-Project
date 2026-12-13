@@ -23,10 +23,11 @@ TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
 * Every output is **bit-exact** with the stock TFLite Micro kernels (5/5 golden
   tests on the board; 100/100 random inputs identical on the host check).
 
-Board result (bitstream v3, 65 MHz, WNS +0.211 ns): 5/5 golden tests PASS,
-399,313,584 cycles for the 5 samples (about 79.9 M cycles or 1.23 s per
-inference), 659x faster than the CPU-only template. Details (profile,
-utilisation, timing): [`docs/RESULTS.md`](docs/RESULTS.md).
+Board result (bitstream v3, 65 MHz, WNS +0.211 ns, the distributed
+`project.mk`, no profiler): 5/5 golden tests PASS, 397,896,138 cycles for the
+5 samples (about 79.6 M cycles or 1.22 s per inference), 661x faster than the
+CPU-only template. Details (profile, utilisation, timing):
+[`docs/RESULTS.md`](docs/RESULTS.md).
 
 ## Build and run
 
@@ -55,6 +56,7 @@ Optional checks (not needed for grading):
 | [`docs/ew-engine-walkthrough.md`](docs/ew-engine-walkthrough.md) | Elementwise engine and row sums |
 | [`docs/software-walkthrough.md`](docs/software-walkthrough.md) | Static plan, kernels and driver |
 | [`docs/RESULTS.md`](docs/RESULTS.md) | Measured latency, profile, utilisation and timing |
+| [`presentation/`](presentation/) | Final presentation: slides, briefing and spoken text (LaTeX sources and PDFs); the slides PDF is also in `submission/` |
 
 ## Additional Comment
 
@@ -74,3 +76,19 @@ Optional checks (not needed for grading):
 * Work that is skipped is skipped only when the output is provably identical
   for every input (static analysis of the graph and of the quantisation
   parameters; `Platform/sw/project/bert_plan.h` documents each rule).
+* Work done in Prepare (inside `AllocateTensors()`, once, before the measured
+  `Invoke()` calls), as the TAs asked to state:
+  * constant detection for int8 `ADD`, `SUB`, `MUL` and `SQUARED_DIFFERENCE`
+    with a constant operand: the operator's own integer arithmetic is
+    evaluated on the 256 possible int8 values of the other input
+    (`Platform/sw/project/kernel_hooks.cc`, called from the patched kernels'
+    Prepare);
+  * `SOFTMAX` whose input row is constant: the constant output row is
+    computed once, with the stock arithmetic;
+  * `RSQRT`: a 256-entry table of the kernel's own `RsqrtEvalQuantized()`
+    (`tflm_patches/.../kernels/elementwise.cc`).
+
+  The graph passes of the plan (dead operators, row-identical and row-0-only
+  tensors) run once, at the first `Eval`, inside the first measured
+  inference. No weights are rearranged and the model file is the original
+  one.
