@@ -1,5 +1,7 @@
 # Project context (for team members and coding agents)
 
+> Until the submission (24 Dec 2026, 10:00): the steps left are in `ONBOARDING.md`. Read it first.
+
 AAML 2026 final project, Team 3: BERT-Medium INT8 accelerator on the TinyRISC-V
 SoC (Arty A7-100T). Specification: course lab site, `project/final_project.md`.
 Read `README.md`, then `docs/DESIGN.md`.

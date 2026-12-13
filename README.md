@@ -1,5 +1,7 @@
 # Final Project: BERT-Medium Accelerator
 
+> Team: the steps left before the submission are in [`ONBOARDING.md`](ONBOARDING.md).
+
 Team 3, AAML 2026 (NYCU 535511). INT8 BERT-Medium (sequence length 125) on the
 TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
 
