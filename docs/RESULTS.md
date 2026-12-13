@@ -11,15 +11,50 @@ Unmeasured entries are marked `[NOT RUN YET]`.
 |---|---|---|---|---|---|
 | CPU only (specification's example output) | stock | stock | 5/5 | 263,170,316,212 | ~52.63 G cycles (~809.8 s) |
 | v1 (board, OP_PROFILE on) | GEMM NPU (bitstream v1, WNS -0.145 ns: not valid for submission) | plan + fast CPU kernels | 5/5 PASS | 3,695,158,761 | 738.3-739.6 M cycles (~11.4 s) |
-| **v3 (board, OP_PROFILE on)** | GEMM NPU + elementwise engine + row sums (bitstream v3) | plan (incl. index-0-only) + NPU elementwise + fast kernels | **5/5 PASS** | **399,313,584** | **79.68-80.43 M cycles (~1.23 s)** |
-| v3 (board, graded configuration, no profiler) | same | same | [NOT RUN YET] | [NOT RUN YET] | [NOT RUN YET] |
+| v3 (board, OP_PROFILE on) | GEMM NPU + elementwise engine + row sums (bitstream v3) | plan (incl. index-0-only) + NPU elementwise + fast kernels | 5/5 PASS | 399,313,584 | 79.68-80.43 M cycles (~1.23 s) |
+| **v3 (board, graded configuration: distributed `project.mk`, no profiler)** | same | same | **5/5 PASS** | **397,896,138** | **79.39-80.16 M cycles (~1.22 s)** |
 
-Speed-up of v3 over the CPU-only template: 263,170,316,212 / 399,313,584 = **659x**
-(v1 to v3: 9.25x). Board log of v3: 13 Dec 2026, bitstream v3 + software of the
-same day (OP_PROFILE on; the graded build without the profiler is expected to be
-slightly faster, not measured yet).
+Speed-up of v3 (graded configuration) over the CPU-only template:
+263,170,316,212 / 397,896,138 = **661x**. v1 to v3, both with the profiler:
+3,695,158,761 / 399,313,584 = 9.25x; the profiler itself costs 0.35 %.
+
+Board logs, 13 Dec 2026, bitstream v3 (WNS +0.211 ns, WHS +0.013 ns):
+* profiler on: the development tree with `APP_DEFINES += -DOP_PROFILE=1`;
+* graded configuration: a fresh clone of commit `2b2dda8` with the distributed
+  `project.mk` copied in unchanged, plus the `fast_ops.cc` change of the same
+  day (the identity-matrix size moved out of `.sbss`, see the comment there),
+  `make sw_clean` and a full software build. Per test case: 80,160,356 /
+  79,406,885 / 79,407,619 / 79,391,545 / 79,529,733 cycles.
 
 ## 2. Per-operator profile
+
+### CPU template (test case 0, 52.64 G cycles; board, 12 Dec 2026, stock kernels + OP_PROFILE)
+
+Invoke: 52,635,691,786 cycles (the specification's example output for the same
+test case: 52,635,942,199). 358 operator calls of 17 types; profiled total
+52,635,089,323 cycles (99.9 % of Invoke).
+
+| Operator | Calls | Cycles | Share |
+|---|---|---|---|
+| FULLY_CONNECTED | 50 | 46,787,578,999 | 88.8 % |
+| BATCH_MATMUL | 16 | 2,427,296,419 | 4.6 % |
+| SOFTMAX | 8 | 955,012,120 | 1.8 % |
+| ADD | 67 | 859,098,594 | 1.6 % |
+| MUL | 60 | 572,282,694 | 1.0 % |
+| MEAN | 34 | 398,948,801 | 0.7 % |
+| SQUARED_DIFFERENCE | 17 | 294,735,922 | 0.5 % |
+| SUB | 18 | 294,729,683 | 0.5 % |
+| TRANSPOSE | 32 | 31,700,817 | 0.0 % |
+| RESHAPE | 33 | 11,235,752 | 0.0 % |
+| RSQRT, TANH, GATHER, QUANTIZE, CAST, STRIDED_SLICE, DEQUANTIZE | 23 | 2,469,522 | 0.0 % |
+
+The two required operators are 93.4 % of the template's time (one FC
+512 -> 512 takes about 486 M cycles, one FFN FC about 1.95 G).
+
+Shares in this section are the profiler's own (fraction of Invoke,
+truncated). The presentation's figure groups the operators and uses the
+profiled total as denominator (GEMM 93.5 %, 5.7 %, 42.6 % for the template, v1
+and v3).
 
 ### v1 (test case 0, 739.6 M cycles; GEMMs on the NPU, elementwise on the CPU)
 

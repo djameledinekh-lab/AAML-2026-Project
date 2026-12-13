@@ -1,0 +1,369 @@
+% =============================================================================
+%  slides.tex -- final presentation, AAML 2026, Team 3 (Thu 24 Dec 2026, 10:10)
+%  BERT-Medium INT8 accelerator on the TinyRISC-V SoC (Arty A7-100T).
+%
+%  Time limit: 5 minutes per team. Content required by the specification
+%  (project/final_project.md, "Presentation"): task assignment table,
+%  accelerated items, introduction (software profiling strategy and hardware
+%  architecture), implementation (NPU and kernel optimisations), evaluation
+%  (accuracy, latency, hardware utilisation).
+%
+%  Main part: 8 slides (about 35 s each). After \appendix: backup slides for
+%  questions, not presented and not counted in the slide numbers.
+%  Names and the task assignment: team.tex. Headline numbers: numbers.tex.
+%  Build: ./build.sh (Tectonic) or pdfLaTeX on Overleaf (upload the folder).
+% =============================================================================
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{appendixnumberbeamer}   % backup slides are not counted
+
+% ---- look: the same template as the group's earlier course decks -------------
+\definecolor{tblue}{RGB}{0,51,153}
+\definecolor{tred}{RGB}{140,20,20}
+\definecolor{tgreen}{RGB}{0,100,40}
+\definecolor{keybg}{RGB}{232,240,250}
+\usecolortheme[named=tblue]{structure}
+\setbeamercolor{frametitle}{bg=tblue,fg=white}
+\setbeamercolor{block title}{bg=tblue,fg=white}
+\setbeamercolor{block body}{bg=keybg,fg=black}
+\setbeamercolor{block title alerted}{bg=tred,fg=white}
+\setbeamercolor{block body alerted}{bg=keybg,fg=black}
+\setbeamercolor{footline}{bg=tblue,fg=white}
+\setbeamertemplate{blocks}[rounded][shadow=true]
+\setbeamerfont{block title}{size=\small,series=\bfseries}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[triangle]
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip\begin{beamercolorbox}[wd=\paperwidth,ht=2.6ex,dp=1.2ex,leftskip=0.6em]{frametitle}%
+  \usebeamerfont{frametitle}\bfseries\insertframetitle\end{beamercolorbox}}
+\setbeamerfont{frametitle}{size=\normalsize}
+\setbeamertemplate{footline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2ex,dp=0.8ex,leftskip=0.6em,rightskip=0.6em]{footline}%
+  \tiny AAML 2026 \textbar\ Team 3 \textbar\ BERT-Medium NPU on the TinyRISC-V SoC\hfill\insertframenumber/\inserttotalframenumber
+  \end{beamercolorbox}}
+\newcommand{\keymsg}[1]{%
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.55em,rounded=true]{block body}\small\textbf{Key message:} #1\end{beamercolorbox}}
+\newcommand{\ok}{\textcolor{tgreen}{\checkmark}}
+
+\input{team}
+\input{numbers}
+
+\begin{document}
+
+% ============================================================ 1  title
+\begin{frame}[plain]
+\vspace{1.2em}
+\begin{beamercolorbox}[wd=\textwidth,sep=0.8em,center,rounded=true,shadow=true]{frametitle}
+{\large\bfseries An INT8 NPU for BERT-Medium on the TinyRISC-V SoC}\\[0.3em]
+\small\bfseries GEMM engine, elementwise engine and an exact static execution plan
+\end{beamercolorbox}
+\vspace{1.2em}
+\centering
+AAML 2026 Final Project \quad|\quad Team 3\\[0.5em]
+\MemberA\ (\MemberAID) \quad|\quad \MemberB\ (\MemberBID)\\[0.5em]
+{\scriptsize National Yang Ming Chiao Tung University \quad$\cdot$\quad December 24, 2026}\\[1.4em]
+\begin{beamercolorbox}[wd=\textwidth,sep=0.6em,center,rounded=true]{block body}
+\small 5/5 golden tests \quad$\cdot$\quad bit-exact with TFLite Micro \quad$\cdot$\quad timing met at 65\,MHz\\[0.3em]
+\textbf{\FinalPerInf\ cycles (\FinalSec) per inference} \quad$\cdot$\quad \textbf{\Speedup$\times$ faster} than the CPU template
+\end{beamercolorbox}
+\end{frame}
+
+% ============================================================ 2  team + items
+\begin{frame}{Task Assignment and Accelerated Items}
+\begin{columns}[T]
+\column{0.42\textwidth}
+\textbf{Task assignment}\\[0.3em]
+\scriptsize\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.5}%
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.47\linewidth}c>{\raggedright\arraybackslash}p{0.33\linewidth}@{}}
+\toprule
+\textbf{Part} & \textbf{Slides} & \textbf{Responsible}\\
+\midrule
+Profiling & 1--3 & \SpeakerOne\\
+NPU hardware & 4--6 & \SpeakerTwo\\
+Kernels, evaluation & 7--8 & \SpeakerThree\\
+\bottomrule
+\end{tabular}\\[0.3em]
+{\tiny Each member presents the part they are responsible for.}
+\column{0.56\textwidth}
+\textbf{Accelerated items} {\scriptsize(calls per inference)}\\[0.3em]
+\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Operator} & \textbf{Calls} & \textbf{Now runs on}\\
+\midrule
+FULLY\_CONNECTED$^{\dagger}$ & 50 & NPU GEMM engine\\
+BATCH\_MATMUL$^{\dagger}$ & 16 & NPU GEMM engine\\
+ADD, SUB, MUL, SQ.\_DIFF. & 162 & NPU EW engine (large ones)\\
+MEAN & 34 & NPU row sums + CPU rescale\\
+TRANSPOSE, RESHAPE & 65 & NPU copies / row \texttt{memcpy}\\
+SOFTMAX, RSQRT & 25 & exact table kernels (CPU)\\
+\midrule
+\multicolumn{3}{@{}l@{}}{358 calls in total; static plan: \textbf{62 skipped}, 7 filled with constants}\\
+\bottomrule
+\end{tabular}\\[0.2em]
+{\tiny $^{\dagger}$ required by the specification}
+\end{columns}
+\vspace{0.6em}
+\keymsg{the two required operators run on the NPU, and so does most of the rest; every result stays bit-exact.}
+\end{frame}
+
+% ============================================================ 3  profiling
+\begin{frame}{Introduction: Profiling Strategy}
+\centering\input{fig-profile}\\[0.5em]
+\raggedright
+\begin{columns}[T]
+\column{0.47\textwidth}
+\footnotesize
+\textbf{Loop, on the board:} (1) measure every operator (\texttt{mcycle} around each \texttt{Eval});
+(2) move the largest item to hardware, or skip it if its result is the same for every input;
+(3) check bit-exactness and measure again.
+\column{0.49\textwidth}
+\footnotesize
+\textbf{Step 1:} FC + BMM were \textbf{93.5\,\%} $\to$ GEMM engine.\\[0.2em]
+\textbf{Step 2:} then the LayerNorm and residual arithmetic was \textbf{84.9\,\%} $\to$ elementwise engine.
+\end{columns}
+\vspace{0.5em}
+\keymsg{the bottleneck moves after every step, so we profiled again after every step.}
+\end{frame}
+
+% ============================================================ 4  architecture
+\begin{frame}{Introduction: Hardware Architecture}
+\centering\input{fig-arch}\\[0.3em]
+\raggedright\footnotesize
+\textbf{Instructions} (CUSTOM-0): SETREG (2 config registers), RUN (GEMM), EWRUN (elementwise), SUMRD (row sum), STAT (counters).
+The CPU waits for \texttt{NPU\_done}. \textbf{Coherence}: the driver writes the D-cache back before each job and invalidates the output lines after it.
+\end{frame}
+
+% ============================================================ 5  GEMM engine
+\begin{frame}{Implementation: GEMM Engine, One Instruction per Matrix Product}
+\begin{columns}[T]
+\column{0.53\textwidth}
+\scriptsize
+\[
+C = \mathrm{clamp}\Big(\mathrm{MBQM}\big(\textstyle\mathrm{bias} + \sum_k (A_{mk}+a_{\mathrm{off}})(B_{nk}+b_{\mathrm{off}})\big) + z_p\Big)
+\]
+\footnotesize
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item bias, zero points, TFLite requantisation (MBQM) and clamp in hardware: \textbf{one RUN per FC}, one per attention head
+\item \textbf{output-stationary} $2\times16$ array of 4-wide int8 PEs = \textbf{128 MAC/cycle} (128 DSP48)
+\item Buffer A: activation block, loaded once; Buffer B: tile of 16 weight rows, \textbf{double-buffered}
+\item three FSMs (fetch planner, compute sequencer, drain) linked only by EMPTY / LOADING / FULL flags
+\item AXI4 INCR bursts $\le$ 256 beats, never across 4\,KiB, up to 4 in flight; no weight re-layout
+\end{itemize}
+\column{0.45\textwidth}
+\footnotesize\textbf{Weight prefetch hides DDR3}\\{\scriptsize example: FC 512\,$\to$\,512 on 125 tokens}\\[0.3em]
+\begin{tikzpicture}[x=0.44cm,y=0.55cm,font=\tiny]
+  % time axis: 1 unit = 1,000 cycles
+  \node[anchor=east] at (-0.1,1) {AXI reader};
+  \node[anchor=east] at (-0.1,0) {PE array};
+  \fill[tred!70]  (0,0.7)   rectangle (2.1,1.3);   \node[white] at (1.05,1) {tile 1};
+  \fill[tred!70]  (8.06,0.7) rectangle (10.16,1.3); \node[white] at (9.11,1) {tile 2};
+  \fill[tblue!80] (0,-0.3)  rectangle (8.06,0.3);  \node[white] at (4.03,0) {tile 0 (half 0): 63 groups $\times$ 128 k-words};
+  \fill[tblue!55] (8.06,-0.3) rectangle (10.4,0.3); \node[white] at (9.23,0) {tile 1};
+  \draw[black!60] (0,-0.55) -- (10.4,-0.55);
+  \foreach \t/\l in {0/0, 2.1/2.1k, 8.06/8.06k} {\draw[black!60] (\t,-0.62) -- (\t,-0.48); \node[below,text=black!60] at (\t,-0.6) {\l};}
+  \node[anchor=north east,text=black!60] at (10.4,-0.62) {cycles};
+\end{tikzpicture}\\[0.4em]
+fetching a tile ($16\times512$\,B) takes $\approx$\,2.1k cycles, computing one $\approx$\,8.1k: the array never waits for weights.\\[0.5em]
+\textbf{Measured per inference} (NPU counters)\\
+182 RUNs $\cdot$ 2.39\,G MAC in 22.0\,M NPU cycles\\
+= 109 MAC/cycle, \textbf{85\,\% of the 128 MAC/cycle peak}
+\end{columns}
+\end{frame}
+
+% ============================================================ 6  elementwise engine
+\begin{frame}{Implementation: Elementwise Engine and Row Sums}
+\begin{columns}[T]
+\column{0.55\textwidth}
+\footnotesize
+\textbf{Why:} after step 1, ADD / SUB / MUL / SQUARED\_DIFFERENCE (LayerNorm, residuals) were \textbf{84.9\,\%} of the time; the CPU spends tens of cycles per output byte on fixed-point rescaling.\\[0.4em]
+\textbf{Exact by construction:} TFLite rescales each input separately,
+\[ s_1 = \mathrm{MBQM}\big((x+o_1)\ll l,\ m_1,\ e_1\big) \]
+depends on the int8 $x$ only, so the engine tabulates the \textbf{256 possible values} (T1, T2) at the start of each call ($\approx$\,530 cycles), then per element:
+two look-ups, add / subtract / square / multiply, output requantisation $\Rightarrow$ \textbf{1 element per cycle}.
+\column{0.43\textwidth}
+\footnotesize
+\textbf{Broadcasting} without copies\\[0.2em]
+\scriptsize\begin{tabular}{@{}ll@{}}
+\toprule
+layout & used by\\
+\midrule
+FULL & residual ADD, LayerNorm MUL\\
+ROW (per column) & $\gamma$, $\beta$, attention mask\\
+COL (per row) & mean, $1/\sigma$ of LayerNorm\\
+SCALAR & attention scale, $\varepsilon$\\
+\bottomrule
+\end{tabular}\\[0.5em]
+\footnotesize\textbf{Row sums} of every output row are kept on chip: LayerNorm's MEAN reads them with \textbf{SUMRD} instead of a second pass over the data.\\[0.5em]
+\textbf{Measured per inference:} 130 EWRUNs, 8.68\,M elements in 8.84\,M engine cycles; elementwise share \textbf{84.9\,\% $\to$ 15.9\,\%}.
+\end{columns}
+\end{frame}
+
+% ============================================================ 7  software
+\begin{frame}{Implementation: Kernel Optimisations and the Static Plan}
+\begin{columns}[T]
+\column{0.53\textwidth}
+\footnotesize
+\textbf{Static plan: skip what is identical for every input}\\[0.2em]
+\begin{enumerate}\setlength{\itemsep}{2pt}
+\item \textbf{Constant tensors.} A MUL/ADD/SUB by a constant is evaluated on all 256 int8 inputs; in 6 of 8 layers the attention scale rounds every score to one value, so the softmax output is constant.
+\item \textbf{Dead operators.} Their Q, K projections and $QK^{\top}$ are never needed.
+\item \textbf{Row-identical tensors.} A constant $P$ makes all rows of $PV$ equal: one row is computed.
+\item \textbf{Index-0-only tensors.} Only token 0 ([CLS]) reaches the classifier: after the last attention, 1 row of 125 is computed.
+\end{enumerate}
+\vspace{0.2em}
+{\scriptsize Allowed by the TA rulings of 2 and 3 Dec (exact for any input); checked on 100 random inputs.}
+\column{0.45\textwidth}
+\footnotesize
+\textbf{Exact fast kernels for the rest}
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item \textbf{SOFTMAX}: $\exp$ of the 256 possible $x-\max$ tabulated per call; exact 64-bit rescale
+\item \textbf{MEAN}: NPU row sums, else word-parallel sums
+\item \textbf{RSQRT}: 256-entry table of TFLM's own function
+\item \textbf{TRANSPOSE / RESHAPE}: large ones on the NPU (GEMM with an identity matrix)
+\item \textbf{driver}: parameter checks, cache write-back / invalidate, operand staging when alignment requires it
+\end{itemize}
+\vspace{0.3em}
+Per inference: \textbf{62 calls skipped}, 7 filled; 26 constant, 12 row-identical, 43 index-0-only tensors.
+\end{columns}
+\end{frame}
+
+% ============================================================ 8  evaluation
+\begin{frame}{Evaluation: Accuracy, Latency, Hardware Utilisation}
+\begin{columns}[T]
+\column{0.31\textwidth}
+\begin{block}{Accuracy}
+\footnotesize
+\textbf{5/5} golden tests PASS on the board (65\,MHz)\\[0.3em]
+host check: outputs \textbf{bit-identical} to the stock TFLite Micro kernels on the 5 public and \textbf{100/100} random inputs\\[0.3em]
+no approximation anywhere: accuracy is that of the original INT8 model
+\end{block}
+\column{0.34\textwidth}
+\begin{block}{Latency per inference}
+\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrr@{}}
+ & cycles & time\\
+CPU template & \TmplPerInf & \TmplSec\\
+Step 1$^{*}$ & \StepOnePerInf & \StepOneSec\\
+\textbf{Final (v3)} & \textbf{\FinalPerInf} & \textbf{\FinalSec}\\
+\end{tabular}\\[0.3em]
+\footnotesize 5 samples: \FinalTotal\ cycles\\
+$\Rightarrow$ \textbf{\Speedup$\times$ faster}\\[0.1em]
+{\tiny $^{*}$ GEMM engine + plan; timing not met}
+\end{block}
+\column{0.33\textwidth}
+\begin{block}{Utilisation (Arty A7-100T)}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrr@{}}
+ & NPU & SoC\\
+LUT & 7,780 & 57.4\,\%\\
+FF & 6,330 & 29.2\,\%\\
+BRAM tiles & 52 & 52.6\,\%\\
+DSP & 145 & 62.1\,\%\\
+\end{tabular}\\[0.3em]
+\scriptsize timing at 65\,MHz:\\ WNS \WNS, WHS \WHS
+\end{block}
+\end{columns}
+\vspace{0.4em}
+\scriptsize
+\textbf{Basic requirements:} FC and BMM on the NPU \ok\quad all golden tests pass \ok\quad clock a multiple of 5\,MHz \ok\quad slack $\ge 0$ \ok\\[0.4em]
+\keymsg{\Speedup$\times$ lower latency than the CPU template with bit-exact outputs and timing met; the remaining time is the GEMMs (42.6\,\%), softmax (23.8\,\%) and mean (11.1\,\%).}
+\end{frame}
+
+% ============================================================ backup
+\appendix
+\begin{frame}[plain]
+\vfill\centering{\Large\bfseries\color{tblue} Backup slides}\\[0.5em]\small (for questions)\vfill
+\end{frame}
+
+\begin{frame}{Backup: Instruction Set (CUSTOM-0, \texttt{funct3})}
+\footnotesize
+\begin{tabular}{@{}clp{0.66\textwidth}@{}}
+\toprule
+\texttt{funct3} & name & operation\\
+\midrule
+0 & (stock) & \texttt{rd = rs1 + rs2 + funct7} (platform test)\\
+3 & SUMRD & \texttt{rd} = sum of output row \texttt{rs1} of the last EWRUN\\
+4 & SETREG & \texttt{cfg[funct7] = rs1}, \texttt{cfg[funct7+1] = rs2}\\
+5 & RUN & quantized GEMM $C = \mathrm{requant}(A B^{\top} + \mathrm{bias})$ in DDR3; \texttt{rd} = cycles\\
+6 & STAT & statistics counter \texttt{funct7} of the last RUN\\
+7 & EWRUN & elementwise ADD / SUB / MUL / SQUARED\_DIFFERENCE with broadcasting; \texttt{rd} = cycles\\
+\bottomrule
+\end{tabular}\\[0.8em]
+\textbf{GEMM configuration:} A, B, C addresses and row strides; bias address; FLAGS (bias, A reuse); M, N, K (K multiple of 4, $\le$ 2048);
+offsets $a_{\mathrm{off}}, b_{\mathrm{off}}$; output multiplier, shift, zero point; activation range; MBLK (rows of A per block, $\mathrm{MBLK}\cdot K/4 \le 32768$ words).\\[0.4em]
+\textbf{Loop order:} block of A rows $\to$ tile of 16 columns $\to$ group of 2 rows $\to$ k-word (one per cycle).
+\end{frame}
+
+\begin{frame}{Backup: Per-Operator Profile of the Final Design (test case 0)}
+\footnotesize
+\begin{columns}[T]
+\column{0.60\textwidth}
+\scriptsize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+operator & calls & cycles & share & runs on\\
+\midrule
+FULLY\_CONNECTED & 50 & 21,871,666 & 27.1\,\% & NPU (GEMM)\\
+SOFTMAX & 8 & 19,047,280 & 23.6\,\% & CPU (tables)\\
+BATCH\_MATMUL & 16 & 12,189,804 & 15.1\,\% & NPU (GEMM)\\
+MEAN & 34 & 8,875,273 & 11.0\,\% & CPU + row sums\\
+MUL & 60 & 4,945,120 & 6.1\,\% & NPU (EW)\\
+ADD & 67 & 4,609,092 & 5.7\,\% & NPU (EW)\\
+TRANSPOSE & 32 & 2,338,908 & 2.9\,\% & NPU / CPU\\
+RESHAPE & 33 & 1,979,584 & 2.4\,\% & NPU / CPU\\
+SUB & 18 & 1,615,620 & 2.0\,\% & NPU (EW)\\
+SQUARED\_DIFF. & 17 & 1,552,382 & 1.9\,\% & NPU (EW)\\
+others (7 types) & 23 & 876,393 & 1.1\,\% & CPU\\
+\bottomrule
+\end{tabular}\\[0.2em]
+{\tiny share of Invoke (80.43\,M cycles); the profiled operators cover 79.90\,M (99.3\,\%).}
+\column{0.37\textwidth}
+\footnotesize
+\textbf{CPU template, same test case} (52.64\,G cycles):\\
+FULLY\_CONNECTED 88.8\,\%, BATCH\_MATMUL 4.6\,\%, SOFTMAX 1.8\,\%, ADD 1.6\,\%, MUL 1.0\,\%, MEAN 0.7\,\%, SQUARED\_DIFF.\ 0.5\,\%, SUB 0.5\,\%.\\[0.6em]
+\textbf{Next targets:} softmax and mean, still on the CPU (about 35\,\% together); then the GEMMs (a wider array).
+\end{columns}
+\end{frame}
+
+\begin{frame}{Backup: Timing Closure and Resources per Bitstream}
+\footnotesize
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+bitstream & content & WNS (ns) & NPU LUT & NPU FF & NPU DSP\\
+\midrule
+v1 & GEMM engine & $-0.145$ & & & \\
+v1b & + local reset synchroniser in the NPU & $+0.025$ & 5,879 & 5,247 & 137\\
+v2 & + elementwise engine & $+0.385$ & 7,843 & 6,234 & 145\\
+\textbf{v3} & \textbf{+ row sums (SUMRD)} & $\mathbf{+0.211}$ & \textbf{7,780} & \textbf{6,330} & \textbf{145}\\
+\bottomrule
+\end{tabular}\\[0.8em]
+\begin{itemize}
+\item v1 missed timing on the reset net shared by the CPU and the NPU; a local reset synchroniser in the NPU fixed it.
+\item In v3 the worst path is the CPU's reset recovery (\texttt{cpu\_psr} to the register file, 7.0\,ns of routing), not the NPU;
+a higher clock (70\,MHz) would need changes in the CPU.
+\item NPU block RAM: 51 RAMB36 + 2 RAMB18 (Buffer A: 32 RAMB36, Buffer B: 16 RAMB36).
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Backup: How Correctness Was Checked}
+\footnotesize
+\begin{enumerate}\setlength{\itemsep}{6pt}
+\item \textbf{RTL (Verilator).} The real \texttt{NPU.v} against a cycle-accurate AXI4 memory model with random latencies and stalls; random and
+directed GEMMs (partial tiles, $M=1$, $K=2048$ with blocking, A reuse) and elementwise jobs; every output byte compared with a C model
+that calls TFLite's own requantisation.
+\item \textbf{Software (host).} The whole BERT-Medium model built on the PC twice: stock kernels, and all our kernels with a bit-exact C++ model of the
+NPU instructions; 5 public and 100 random inputs give identical outputs, bit for bit.
+\item \textbf{Board.} \texttt{make prog \&\& make run}: 5/5 golden tests PASS.
+\end{enumerate}
+\vspace{0.5em}
+Nothing is approximated: every kernel reproduces the integer arithmetic of the TFLite Micro reference kernel it replaces.
+\end{frame}
+
+\end{document}

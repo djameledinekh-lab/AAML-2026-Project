@@ -1,0 +1,62 @@
+% =============================================================================
+%  fig-arch.tex -- block diagram of the SoC with the NPU (about 13.6 x 5.9 cm).
+%  GEMM engine (one RUN = one quantized matrix product) on the upper row,
+%  elementwise engine (one EWRUN = one int8 ADD/SUB/MUL/SQUARED_DIFFERENCE) on
+%  the lower row; both share the AXI4 burst reader and writer.
+%  Source of every block: ../Platform/hw/srcs/NPU.v and npu_*.v; details in
+%  ../docs/gemm-npu-walkthrough.md and ../docs/ew-engine-walkthrough.md.
+%  Usage: \input{fig-arch} (needs tikz with the positioning library).
+% =============================================================================
+\begin{tikzpicture}[font=\scriptsize,
+    blk/.style={draw=tblue,line width=0.6pt,fill=keybg,rounded corners=2pt,align=center,inner sep=2pt},
+    ext/.style={draw=black!60,line width=0.6pt,fill=black!6,rounded corners=2pt,align=center,inner sep=2pt},
+    flow/.style={-{Stealth[length=4pt]},line width=0.7pt,draw=black!75},
+    lbl/.style={font=\tiny\itshape,text=black!60}]
+  % ---- outside the NPU: CPU and DDR3 --------------------------------------------
+  \node[ext,minimum width=2.1cm,minimum height=1.1cm] (cpu) at (1.05,4.55)
+       {\textbf{CPU}\\RV32IM, 65\,MHz\\{\tiny write-back D-cache}};
+  \node[ext,minimum width=2.1cm,minimum height=1.1cm] (ddr) at (1.05,1.45)
+       {\textbf{DDR3}\\{\tiny weights, activations}};
+  \draw[{Stealth[length=4pt]}-{Stealth[length=4pt]},line width=0.7pt,draw=black!75]
+       (cpu.south) -- node[right,lbl,align=left]{loads /\\stores} (ddr.north);
+  % ---- the NPU frame -------------------------------------------------------------------
+  \draw[tblue,line width=0.9pt,rounded corners=4pt] (2.85,0.05) rectangle (13.65,5.35);
+  \node[anchor=north east,font=\scriptsize\bfseries,text=tblue] at (13.6,5.33) {NPU (\texttt{NPU.v})};
+  % control: configuration registers and the three FSMs of the GEMM path
+  \node[blk,minimum width=8.1cm,minimum height=0.55cm] (ctl) at (8.05,4.72)
+       {\textbf{control}: config registers (SETREG) $\cdot$ fetch planner $\cdot$ compute sequencer $\cdot$ drain};
+  \draw[flow] (cpu.east |- ctl.west) -- (ctl.west);
+  \node[lbl,anchor=north] at (3.42,4.66) {CUSTOM-0};
+  % shared AXI4 engines (left: reads, right: writes)
+  \node[blk,minimum width=1.45cm,minimum height=3.35cm] (rd) at (3.9,2.35)
+       {\textbf{AXI4}\\\textbf{burst}\\\textbf{reader}\\[3pt]{\tiny $\le$\,256 beats}\\{\tiny no 4\,KiB}\\{\tiny crossing}};
+  \node[blk,minimum width=1.2cm,minimum height=3.35cm] (wr) at (12.95,2.35)
+       {\textbf{AXI4}\\\textbf{writer}\\[3pt]{\tiny 16-byte}\\{\tiny bursts,}\\{\tiny strobes}};
+  % GEMM engine (upper row)
+  \node[lbl,anchor=west] at (4.9,3.98) {GEMM engine (RUN): FULLY\_CONNECTED, BATCH\_MATMUL};
+  \node[blk,minimum width=2.2cm,minimum height=1.25cm] (buf) at (6.0,3.2)
+       {\textbf{Buffer A}\\{\tiny 128\,KiB, activations}\\\textbf{Buffer B}\\{\tiny 2 halves, weight tiles}};
+  \node[blk,minimum width=2.3cm,minimum height=1.25cm] (pe) at (8.65,3.2)
+       {\textbf{PE array 2\,$\times$\,16}\\{\tiny 4-wide int8 dot products}\\\textbf{128 MAC/cycle}};
+  \node[blk,minimum width=1.9cm,minimum height=1.25cm] (rq) at (11.05,3.2)
+       {\textbf{requantiser}\\{\tiny 7 stages, bit-exact}\\{\tiny + packer}};
+  % elementwise engine (lower row)
+  \node[lbl,anchor=west] at (4.9,0.43) {elementwise engine (EWRUN): ADD, SUB, MUL, SQUARED\_DIFFERENCE};
+  \node[blk,minimum width=2.2cm,minimum height=1.25cm] (tab) at (6.0,1.45)
+       {\textbf{tables T1, T2}\\{\tiny 256 entries,}\\{\tiny built per call}};
+  \node[blk,minimum width=2.3cm,minimum height=1.25cm] (ew) at (8.65,1.45)
+       {\textbf{element pipeline}\\{\tiny broadcasting}\\\textbf{1 element/cycle}};
+  \node[blk,minimum width=1.9cm,minimum height=1.25cm] (rq2) at (11.05,1.45)
+       {\textbf{requantiser}\\{\tiny + row sums}\\{\tiny (SUMRD)}};
+  % data flow
+  \draw[flow] (ddr.east) -- (rd.west |- ddr.east);
+  \draw[flow] (rd.east |- buf.west) -- (buf.west);
+  \draw[flow] (rd.east |- tab.west) -- (tab.west);
+  \draw[flow] (buf) -- (pe);
+  \draw[flow] (pe) -- (rq);
+  \draw[flow] (rq) -- (wr.west |- rq.east);
+  \draw[flow] (tab) -- (ew);
+  \draw[flow] (ew) -- (rq2);
+  \draw[flow] (rq2) -- (wr.west |- rq2.east);
+  \draw[flow] (wr.south) -- ++(0,-0.95) -| node[pos=0.25,below,lbl]{AXI4 writes to DDR3 (the D-cache is bypassed)} (ddr.south);
+\end{tikzpicture}
