@@ -1,0 +1,32 @@
+% =============================================================================
+%  team.tex -- names and task assignment, shared by slides.tex, briefing.tex
+%  and speech.tex (each one does \input{team}).
+%
+%  The specification asks for a task assignment table and adds: "Each group
+%  member must present the part they claimed responsibility for in the task
+%  assignment table." The table therefore has one row per part of the talk,
+%  and the member responsible for a part is also the one who presents it.
+%
+%  Edit ONLY this file, then run ./build.sh: the table on slide 2, the speaker
+%  labels of the speech and of the briefing all follow. A value still to be
+%  decided prints as a red [..?] mark.
+% =============================================================================
+
+% Red marker for anything still to be decided (visible in every PDF).
+\providecommand{\tbd}[1]{\textcolor{red}{[#1?]}}
+
+% ---- Team members ------------------------------------------------------------
+\newcommand{\MemberA}{Tom\'as Saura Mart\'{\i}nez}
+\newcommand{\MemberAID}{115550808}
+\newcommand{\MemberB}{Djameledine Kacem Hadji}
+\newcommand{\MemberBID}{315554804}
+
+% ---- Member responsible for each part, who also presents it ------------------
+% Write \MemberA or \MemberB. With two members and three parts, one member
+% takes two parts.
+% Part 1 = slides 1-3: profiling (opening, accelerated items, profiling strategy)
+% Part 2 = slides 4-6: NPU hardware (architecture, GEMM and elementwise engines)
+% Part 3 = slides 7-8: kernel optimisations and evaluation
+\newcommand{\SpeakerOne}{\tbd{member}}
+\newcommand{\SpeakerTwo}{\tbd{member}}
+\newcommand{\SpeakerThree}{\tbd{member}}

@@ -1,0 +1,69 @@
+% =============================================================================
+%  fig-profile.tex -- where the cycles go, before and after each step.
+%  100 % stacked bars: share of the profiled cycles of ONE inference (test case
+%  0, board, OP_PROFILE = mcycle around every operator's Eval), grouped:
+%    GEMM        = FULLY_CONNECTED + BATCH_MATMUL
+%    Elementwise = ADD + SUB + MUL + SQUARED_DIFFERENCE
+%    Softmax, Mean, Transpose/Reshape, Other (RSQRT, TANH, GATHER, ...)
+%  Sources (cycles per operator type): ../docs/RESULTS.md section 2.
+%    CPU template : 52,635,089,323 profiled cycles (board, 12 Dec 2026)
+%    Step 1 (v1)  :    738,988,775 profiled cycles (board, 13 Dec 2026)
+%    Final  (v3)  :     79,901,122 profiled cycles (board, 13 Dec 2026)
+%  Colours: categorical slots 1-6 in fixed order (validated for colour-vision
+%  deficiency on adjacent pairs); segments are separated by white gaps and the
+%  large ones carry direct labels, so identity never depends on colour alone.
+%  Usage: \input{fig-profile} inside a figure or frame (needs tikz).
+% =============================================================================
+\definecolor{cGemm}{HTML}{257DE0}
+\definecolor{cEw}{HTML}{F47230}
+\definecolor{cSoft}{HTML}{00B894}
+\definecolor{cMean}{HTML}{F2A600}
+\definecolor{cMove}{HTML}{EE7FAC}
+\definecolor{cOther}{HTML}{008A17}
+\definecolor{cInk}{HTML}{191919}
+\definecolor{cInk2}{HTML}{555555}
+\begin{tikzpicture}[x=0.085cm, y=1cm, font=\scriptsize]
+  % ---- one bar = six segments; arguments are cumulative percentages ----------
+  % #1 = y of the bar centre; #2..#6 = right edge of GEMM, EW, Softmax, Mean, Move
+  \def\bh{0.27}  % half bar height (cm)
+  \def\profbar#1#2#3#4#5#6{%   (\def, not \newcommand: the file may be input twice)
+    \fill[cGemm]  (0,#1-\bh)  rectangle (#2,#1+\bh);
+    \fill[cEw]    (#2,#1-\bh) rectangle (#3,#1+\bh);
+    \fill[cSoft]  (#3,#1-\bh) rectangle (#4,#1+\bh);
+    \fill[cMean]  (#4,#1-\bh) rectangle (#5,#1+\bh);
+    \fill[cMove]  (#5,#1-\bh) rectangle (#6,#1+\bh);
+    \fill[cOther] (#6,#1-\bh) rectangle (100,#1+\bh);
+    % 1 pt white gaps between touching segments
+    \foreach \b in {#2,#3,#4,#5,#6} {\draw[white,line width=1pt] (\b,#1-\bh) -- (\b,#1+\bh);}
+  }
+  % ---- the three bars (cumulative shares, from the cycle counts above) -------
+  \profbar{2}{93.50}{97.34}{99.15}{99.91}{99.99}
+  \profbar{1}{5.67}{90.56}{93.96}{97.43}{99.67}
+  \profbar{0}{42.63}{58.55}{82.39}{93.50}{98.90}
+  % ---- direct labels inside the large segments ---------------------------------
+  \node[white,font=\scriptsize\bfseries] at (46.75,2) {GEMM 93.5\,\%};
+  \node[cInk,font=\scriptsize\bfseries]  at (48.1,1)  {Elementwise 84.9\,\%};
+  \node[white,font=\scriptsize\bfseries] at (21.3,0)  {GEMM 42.6\,\%};
+  \node[cInk,font=\tiny\bfseries,align=center]  at (50.6,0)  {EW\\15.9\,\%};
+  \node[cInk,font=\scriptsize\bfseries]  at (70.5,0)  {Softmax 23.8\,\%};
+  \node[cInk,font=\tiny\bfseries,align=center]  at (87.9,0)  {Mean\\11.1\,\%};
+  % ---- row labels (left) and cycles per inference (right) -------------------------
+  \node[anchor=east,align=right,text=cInk] at (-1.5,2) {\textbf{CPU template}\\[-1pt]{\tiny stock TFLM kernels}};
+  \node[anchor=east,align=right,text=cInk] at (-1.5,1) {\textbf{Step 1}\\[-1pt]{\tiny GEMMs on the NPU, plan}};
+  \node[anchor=east,align=right,text=cInk] at (-1.5,0) {\textbf{Final (v3)}\\[-1pt]{\tiny + elementwise engine}};
+  \node[anchor=west,text=cInk] at (101.5,2) {\textbf{52.6\,G} cycles};
+  \node[anchor=west,text=cInk] at (101.5,1) {\textbf{739\,M} cycles};
+  \node[anchor=west,text=cInk] at (101.5,0) {\textbf{79.9\,M} cycles};
+  % ---- legend (one row, above the bars; each entry placed after the previous one) --
+  \begin{scope}[every node/.style={anchor=west,font=\tiny,text=cInk2,inner xsep=0pt}]
+    \node (lg1) at (0,2.74) {\textcolor{cGemm}{\rule{7pt}{5pt}}\,GEMM (FC + BMM)};
+    \node (lg2) at ([xshift=9pt]lg1.east) {\textcolor{cEw}{\rule{7pt}{5pt}}\,Elementwise (EW)};
+    \node (lg3) at ([xshift=9pt]lg2.east) {\textcolor{cSoft}{\rule{7pt}{5pt}}\,Softmax};
+    \node (lg4) at ([xshift=9pt]lg3.east) {\textcolor{cMean}{\rule{7pt}{5pt}}\,Mean};
+    \node (lg5) at ([xshift=9pt]lg4.east) {\textcolor{cMove}{\rule{7pt}{5pt}}\,Transpose\,/\,Reshape};
+    \node (lg6) at ([xshift=9pt]lg5.east) {\textcolor{cOther}{\rule{7pt}{5pt}}\,Other};
+  \end{scope}
+  % ---- axis note ------------------------------------------------------------------
+  \node[anchor=north,text=cInk2,font=\tiny] at (50,-0.36)
+       {share of the profiled cycles of one inference (test case 0, board, per-operator \texttt{mcycle} profiler)};
+\end{tikzpicture}

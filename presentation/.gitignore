@@ -1,0 +1,9 @@
+# Build by-products of build.sh (Tectonic keeps only the .log; pdfLaTeX also
+# writes the others). Only the .tex sources and the three PDFs are versioned.
+*.log
+*.aux
+*.nav
+*.out
+*.snm
+*.toc
+*.vrb
