@@ -38,10 +38,11 @@ struct PlanState {
   uint8_t rows_identical[kMaxTensors];
   int8_t need0[kMaxTensors];       // axis of which only index 0 is read, -1 (4.)
   uint8_t live_tensor[kMaxTensors];
+  uint8_t data_read[kMaxTensors];  // a live op reads the bytes of the tensor (5.)
   int16_t op_of_output[kMaxTensors];   // op index whose first output is t, -1
   uint8_t action[kMaxOps];             // BertOpAction per op
   int8_t fill_val[kMaxOps];
-  uint32_t n_skip, n_fill;             // plan counts (static)
+  uint32_t n_skip, n_fill, n_unread;   // plan counts (static)
   uint32_t run_skip, run_fill;         // executed counts (per inference)
   uint32_t op_seq;                     // BertPlanHandle calls so far
 };
@@ -195,6 +196,16 @@ int ReadsIndex0Axis(const tflite::Model* m, const tflite::SubGraph* sg,
   }
 }
 
+// False if `op` uses only the recorded value of its constant input k and never
+// its bytes: the constant left operand of BATCH_MATMUL (its kernel computes
+// column sums of the right operand, and writes the constant itself in the
+// cases where that shortcut does not apply).
+bool ReadsData(const tflite::Model* m, const tflite::Operator* op, int k) {
+  if (k != 0 || !g_plan.is_const[op->inputs()->Get(k)]) return true;
+  return tflite::GetBuiltinCode(m->operator_codes()->Get(op->opcode_index())) !=
+         tflite::BuiltinOperator_BATCH_MATMUL;
+}
+
 void Finalize() {
   PlanState& p = g_plan;
   p.finalized = kMagic;
@@ -213,6 +224,7 @@ void Finalize() {
     p.rows_identical[t] = 0;
     p.need0[t] = -2;                 // -2: no reader seen yet
     p.live_tensor[t] = 0;
+    p.data_read[t] = 0;
   }
 
   // ---- forward pass: op lookup table and row-identical propagation ----
@@ -270,21 +282,26 @@ void Finalize() {
   const auto* outputs = sg->outputs();
   for (unsigned k = 0; k < outputs->size(); ++k) {
     p.live_tensor[outputs->Get(k)] = 1;
+    p.data_read[outputs->Get(k)] = 1;
     p.need0[outputs->Get(k)] = -1;           // model outputs are read whole
   }
   for (int i = p.num_ops - 1; i >= 0; --i) {
     const tflite::Operator* op = ops->Get(i);
     const auto* outs = op->outputs();
     const auto* ins = op->inputs();
-    bool live = false, all_const = (outs && outs->size() > 0);
+    bool live = false, read = false, all_const = (outs && outs->size() > 0);
     for (unsigned k = 0; outs && k < outs->size(); ++k) {
       const int t = outs->Get(k);
       live |= p.live_tensor[t] != 0;
+      read |= p.data_read[t] != 0;
       all_const &= p.is_const[t] != 0;
     }
     if (!live) {
       p.action[i] = kBertSkip;
       p.n_skip++;
+    } else if (all_const && !read) {
+      p.action[i] = kBertSkip;           // constant, and nobody reads the bytes
+      p.n_unread++;
     } else if (all_const) {
       p.action[i] = kBertFill;           // constant: inputs are not read
       p.fill_val[i] = p.const_val[outs->Get(0)];
@@ -292,7 +309,10 @@ void Finalize() {
     } else {
       p.action[i] = kBertRun;
       for (unsigned k = 0; ins && k < ins->size(); ++k)
-        if (ins->Get(k) >= 0) p.live_tensor[ins->Get(k)] = 1;
+        if (ins->Get(k) >= 0) {
+          p.live_tensor[ins->Get(k)] = 1;
+          if (ReadsData(m, op, (int)k)) p.data_read[ins->Get(k)] = 1;
+        }
       // Row-0-only (4.): ops are in topological order, so every reader of
       // this op's outputs was visited before this op, and need0 of the
       // outputs is final here. Record, for each input, the axis of which
@@ -379,6 +399,12 @@ bool BertPlanHandle(const TfLiteNode* node, TfLiteEvalTensor* output) {
   switch (BertPlanAction(node, &v)) {
     case kBertSkip:
       g_plan.run_skip++;
+#ifdef AAML_NPU_HOST
+      // Host check only: wrong values in the outputs that are not computed, so
+      // that an operator reading one of them changes the model's output.
+      if (output && output->type == kTfLiteInt8)
+        memset(output->data.data, 0x5A, tflite::ElementCount(*output->dims));
+#endif
       return true;
     case kBertFill:
       g_plan.run_fill++;
@@ -402,8 +428,9 @@ void BertPlanPrintSummary() {
     row0 += g_plan.need0[t] >= 0;
   }
   printf("Plan: %d constant tensors, %d row-identical tensors, %d row-0-only tensors, "
-         "%lu dead ops, %lu constant ops (executed: %lu skipped, %lu filled)\n",
+         "%lu dead ops, %lu constant ops, %lu constant and never read (executed: %lu skipped, %lu filled)\n",
          consts, rows, row0, (unsigned long)g_plan.n_skip, (unsigned long)g_plan.n_fill,
+         (unsigned long)g_plan.n_unread,
          (unsigned long)g_plan.run_skip, (unsigned long)g_plan.run_fill);
   g_plan.run_skip = g_plan.run_fill = 0;
 }
