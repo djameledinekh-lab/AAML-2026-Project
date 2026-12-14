@@ -14,6 +14,9 @@ Unmeasured entries are marked `[NOT RUN YET]`.
 | v3 (board, OP_PROFILE on) | GEMM NPU + elementwise engine + row sums (bitstream v3) | plan (incl. index-0-only) + NPU elementwise + fast kernels | 5/5 PASS | 399,313,584 | 79.68-80.43 M cycles (~1.23 s) |
 | **v3 (board, graded configuration: distributed `project.mk`, no profiler)** | same | same | **5/5 PASS** | **397,896,138** | **79.39-80.16 M cycles (~1.22 s)** |
 | **v3 + MEAN thresholds (board, graded configuration)** | same bitstream v3 | v3 software + MEAN without float (`project/mean_table.h`) | **5/5 PASS** | **356,635,737** | **71.13-71.88 M cycles (~1.10 s)** |
+| **v3 + MEAN + SOFTMAX on the row maxima (board, graded configuration)** | same bitstream v3 | previous row + `project/softmax_uniform.h` | **5/5 PASS** | **288,971,393** | **57.54-58.38 M cycles (~0.89 s)** |
+| v3 + MEAN + SOFTMAX + P.V as row sums (board, graded configuration) | same bitstream v3 | previous row + `project/masked_matmul.h` | 5/5 PASS | 287,225,293 | 56.66-58.74 M cycles (~0.88 s) |
+| **v3 + all of the above + no unread fill + fast requantisation (board, graded configuration)** | same bitstream v3 | previous row + `bert_plan` (5.) + `project/fast_requant.h` | **5/5 PASS** | **269,117,974** | **53.13-54.91 M cycles (~0.83 s)** |
 
 Speed-up of v3 (graded configuration) over the CPU-only template:
 263,170,316,212 / 397,896,138 = **661x**. v1 to v3, both with the profiler:
@@ -36,6 +39,45 @@ cycles (5/5 PASS), so the change saves 10.4 % (263,170,316,212 / 356,635,737 =
 5/5 public inputs and 200/200 random inputs (seeds 7 and 2026) bit-identical;
 `mean_test`: 28,745,209 sums, 0 wrong. The time added to Prepare was not
 measured.
+
+SOFTMAX on the row maxima, 14 Dec 2026: same bitstream v3, same PC and board as
+the MEAN run. All 8 SOFTMAX of the model have diff_min = 0, so only the elements
+equal to the row maximum have an output other than -128, and they all have the
+same one, which depends on their number only (`project/softmax_uniform.h`). The
+change saves 19.0 % (356,635,737 to 288,971,393 cycles; 263,170,316,212 /
+288,971,393 = **911x** over the CPU template). Per test case: 58,378,255 /
+57,539,351 / 57,557,505 / 57,640,292 / 57,855,990 cycles. With the profiler
+(test case 0, 58,866,887 cycles), SOFTMAX takes 5,528,394 cycles instead of
+19,047,280 in the v3 profile below. Host check: 5/5 public inputs and 200/200
+random inputs (seeds 7 and 2026) bit-identical; `softmax_test`: 289,662 rows, 0
+wrong. On the PC, 78 to 89 % of the rows of the two SOFTMAX that are still
+computed in full are constant (5 public inputs).
+
+P.V as row sums, 14 Dec 2026 (same bitstream, PC and board): after such a
+SOFTMAX, a row of P holds only its zero point and one other value, so P.V is a
+sum of rows of V, computed on the CPU instead of the NPU
+(`project/masked_matmul.h`). Alone it saves only 0.6 % (288,971,393 to
+287,225,293 cycles), and test case 4 was slower (58,740,487 instead of
+57,855,990 cycles). Per test case: 57,872,696 / 56,664,378 / 56,730,151 /
+57,217,581 / 58,740,487 cycles.
+
+Cycle counters around each phase (development build, not in the repository)
+then gave, for the two P.V products of test case 0 (6.25 M cycles):
+requantisation 27 % (87 cycles per output byte), sums of the selected rows
+22 %, first scan of P 16 %, column sums of V 16 %, maximum and count 11 %, copy
+of the constant rows 7 %. They also showed that about half of SOFTMAX was the
+plan filling six constant outputs (125,000 bytes each) that nobody reads.
+
+No unread fill and fast requantisation, 14 Dec 2026 (same bitstream, PC and
+board): these outputs are no longer written (`bert_plan.h`, 5.), and P.V uses a
+shorter form of the same rounding (`project/fast_requant.h`). Together they save
+6.3 % (287,225,293 to 269,117,974 cycles; 263,170,316,212 / 269,117,974 =
+**978x** over the CPU template). Per test case: 54,284,636 / 53,133,430 /
+53,203,689 / 53,583,666 / 54,912,553 cycles. With the profiler (test case 0,
+54,807,231 cycles), SOFTMAX goes from 5,497,540 to 2,967,870 cycles and
+BATCH_MATMUL from 11,575,510 to 10,662,117. Host check: 5/5 public inputs and
+200/200 random inputs (seeds 7 and 2026) bit-identical; `masked_test`: 407,241
+rows, 0 wrong; `requant_test`: 40,000,000 values, 0 wrong.
 
 ## 2. Per-operator profile
 
@@ -115,7 +157,7 @@ plan: 26 constant tensors, 12 row-identical tensors, 43 index-0-only tensors,
 62 operators skipped and 7 filled per inference.
 
 Remaining CPU-bound work in this profile: SOFTMAX (23.6 %) and MEAN (11.0 %).
-MEAN was reduced afterwards (section 1, MEAN thresholds).
+Both were reduced afterwards (section 1).
 
 ## 3. Simulation estimates (Verilator, DDR3-like memory model)
 
