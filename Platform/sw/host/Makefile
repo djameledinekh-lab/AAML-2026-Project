@@ -29,7 +29,7 @@ DRIVER       := $(PROJ)/npu_driver.cc $(PROJ)/bert_plan.cc $(PROJ)/fast_ops.cc \
                 $(PROJ)/kernel_hooks.cc
 PROJ_HDRS    := $(wildcard $(PROJ)/*.h)
 
-.PHONY: ref npu check clean objs
+.PHONY: ref npu check mean_test clean objs
 
 ref: ; $(MAKE) -f $(HERE)/Makefile V=ref $(OUT)/ref/bert_host
 npu: ; $(MAKE) -f $(HERE)/Makefile V=npu $(OUT)/npu/bert_host
@@ -75,6 +75,14 @@ $(OUT)/model_data.o: $(MODEL)
 	mkdir -p $(OUT)
 	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); print('#include <stdint.h>\nextern \"C\" { extern const uint8_t g_model[]; extern const int g_model_len; }\nalignas(16) const uint8_t g_model[] = {'+','.join(str(b) for b in d)+'};\nconst int g_model_len='+str(len(d))+';')" $< > $(OUT)/model_data.cc
 	$(CXX) -O0 -fno-pie -c $(OUT)/model_data.cc -o $@
+
+# MEAN threshold table (project/mean_table.h) against the float formula, for
+# every possible row sum.
+mean_test: npu
+	$(CXX) $(CXXFLAGS) -I$(OUT)/npu/src -I$(OUT)/npu/src/third_party/flatbuffers/include \
+	  -I$(OUT)/npu/src/third_party/gemmlowp -I$(PROJ) $(HERE)/mean_table_test.cc \
+	  $(OUT)/model_data.o `find $(OUT)/npu/obj -name "schema_utils.o"` -no-pie -o $(OUT)/mean_test
+	$(OUT)/mean_test
 
 check: ref npu
 	$(OUT)/ref/bert_host

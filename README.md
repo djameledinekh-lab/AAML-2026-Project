@@ -24,8 +24,8 @@ TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
   tests on the board; 100/100 random inputs identical on the host check).
 
 Board result (bitstream v3, 65 MHz, WNS +0.211 ns, the distributed
-`project.mk`, no profiler): 5/5 golden tests PASS, 397,896,138 cycles for the
-5 samples (about 79.6 M cycles or 1.22 s per inference), 661x faster than the
+`project.mk`, no profiler): 5/5 golden tests PASS, 356,635,737 cycles for the
+5 samples (about 71.3 M cycles or 1.10 s per inference), 738x faster than the
 CPU-only template. Details (profile, utilisation, timing):
 [`docs/RESULTS.md`](docs/RESULTS.md).
 
@@ -86,7 +86,11 @@ Optional checks (not needed for grading):
   * `SOFTMAX` whose input row is constant: the constant output row is
     computed once, with the stock arithmetic;
   * `RSQRT`: a 256-entry table of the kernel's own `RsqrtEvalQuantized()`
-    (`tflm_patches/.../kernels/elementwise.cc`).
+    (`tflm_patches/.../kernels/elementwise.cc`);
+  * `MEAN` over the last axis: a table of 255 thresholds on the row sum,
+    computed with the reference's own float formula, which Eval searches
+    instead of computing in float (`Platform/sw/project/mean_table.h`,
+    `tflm_patches/.../kernels/reduce.cc`).
 
   The graph passes of the plan (dead operators, row-identical and row-0-only
   tensors) run once, at the first `Eval`, inside the first measured
