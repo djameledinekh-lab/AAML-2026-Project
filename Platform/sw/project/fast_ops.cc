@@ -19,8 +19,11 @@
 #include <string.h>
 
 #include "bert_plan.h"
+#include "fast_requant.h"
+#include "masked_matmul.h"
 #include "mean_table.h"
 #include "npu_driver.h"
+#include "softmax_uniform.h"
 
 #include <algorithm>
 #include <limits>
@@ -347,10 +350,17 @@ struct SoftmaxTables {
   uint8_t valid[256];       // diff >= diff_min
 };
 SoftmaxTables g_sm;
+SoftmaxUniformTable g_sm_uniform;
 }  // namespace
 
 void SoftmaxInt8(const tflite::SoftmaxParams& params, const RuntimeShape& shape,
                  const int8_t* in, int8_t* out) {
+  // diff_min = 0: only the row maxima count (softmax_uniform.h).
+  const int last = shape.Dims(shape.DimensionsCount() - 1);
+  if (params.diff_min == 0 &&
+      SoftmaxUniformInt8(in, shape.FlatSize() / last, last, out, &g_sm_uniform))
+    return;
+
   static const int kScaledDiffIntegerBits = 5;
   static const int kAccumulationIntegerBits = 12;
   using FixedPointScaledDiff = gemmlowp::FixedPoint<int32_t, kScaledDiffIntegerBits>;
@@ -714,6 +724,21 @@ bool BatchMatMulConstLhsInt8(int8_t c, int batches, int m, int k, int n,
     if (replicate) ReplicateRow0(o, m, n);        // rows 1..m-1 equal row 0
   }
   return true;
+}
+
+bool BatchMatMulMaskedLhsInt8(const int8_t* lhs, const int8_t* rhs, int batches, int m,
+                              int k, int n, int32_t in_off, int32_t f_off,
+                              int32_t out_mult, int out_shift, int32_t out_off,
+                              int32_t act_min, int32_t act_max, int8_t* out) {
+  // |acc| <= 257 * 255 * 255 < 2^24 (masked_matmul.h: at most 257 rows).
+  FastRequant fast;
+  if (fast.Init(out_mult, out_shift, out_off, act_min, act_max))
+    return MaskedMatMulInt8(lhs, rhs, batches, m, k, n, in_off, f_off,
+                            [&fast](int32_t acc) { return fast.Apply(acc); }, out);
+  Requant rq;
+  rq.Init(out_mult, out_shift, out_off, act_min, act_max);
+  return MaskedMatMulInt8(lhs, rhs, batches, m, k, n, in_off, f_off,
+                          [&rq](int32_t acc) { return rq.Apply(acc); }, out);
 }
 
 namespace {

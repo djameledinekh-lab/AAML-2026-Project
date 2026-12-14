@@ -29,7 +29,7 @@ DRIVER       := $(PROJ)/npu_driver.cc $(PROJ)/bert_plan.cc $(PROJ)/fast_ops.cc \
                 $(PROJ)/kernel_hooks.cc
 PROJ_HDRS    := $(wildcard $(PROJ)/*.h)
 
-.PHONY: ref npu check mean_test clean objs
+.PHONY: ref npu check mean_test softmax_test masked_test requant_test clean objs
 
 ref: ; $(MAKE) -f $(HERE)/Makefile V=ref $(OUT)/ref/bert_host
 npu: ; $(MAKE) -f $(HERE)/Makefile V=npu $(OUT)/npu/bert_host
@@ -83,6 +83,27 @@ mean_test: npu
 	  -I$(OUT)/npu/src/third_party/gemmlowp -I$(PROJ) $(HERE)/mean_table_test.cc \
 	  $(OUT)/model_data.o `find $(OUT)/npu/obj -name "schema_utils.o"` -no-pie -o $(OUT)/mean_test
 	$(OUT)/mean_test
+
+# SOFTMAX with diff_min = 0 (project/softmax_uniform.h) against the reference.
+softmax_test: npu
+	$(CXX) $(CXXFLAGS) -I$(OUT)/npu/src -I$(OUT)/npu/src/third_party/gemmlowp \
+	  -I$(OUT)/npu/src/third_party/ruy -I$(PROJ) $(HERE)/softmax_uniform_test.cc \
+	  `find $(OUT)/npu/obj -path "*kernels/internal/common.o"` -no-pie -o $(OUT)/softmax_test
+	$(OUT)/softmax_test
+
+# P.V with a two-valued P (project/masked_matmul.h) against the reference.
+masked_test: npu
+	$(CXX) $(CXXFLAGS) -I$(OUT)/npu/src -I$(OUT)/npu/src/third_party/gemmlowp \
+	  -I$(OUT)/npu/src/third_party/ruy -I$(PROJ) $(HERE)/masked_matmul_test.cc \
+	  `find $(OUT)/npu/obj -path "*kernels/internal/common.o"` -no-pie -o $(OUT)/masked_test
+	$(OUT)/masked_test
+
+# Output stage of P.V (project/fast_requant.h) against the reference.
+requant_test: npu
+	$(CXX) $(CXXFLAGS) -I$(OUT)/npu/src -I$(OUT)/npu/src/third_party/gemmlowp \
+	  -I$(OUT)/npu/src/third_party/ruy -I$(PROJ) $(HERE)/requant_test.cc \
+	  `find $(OUT)/npu/obj -path "*kernels/internal/common.o"` -no-pie -o $(OUT)/requant_test
+	$(OUT)/requant_test
 
 check: ref npu
 	$(OUT)/ref/bert_host

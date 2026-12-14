@@ -50,6 +50,11 @@
 //    attention (only token 0 reaches the classifier): its output FC, the    //
 //    residual ADDs, both LayerNorms and both FFN FCs compute one row of 125.//
 //                                                                            //
+// 5. Constant tensors whose bytes nobody reads (same backward pass). The     //
+//    left operand of a BATCH_MATMUL in a constant-attention layer: the      //
+//    kernel uses the recorded value, so the SOFTMAX that produces it does   //
+//    not need to fill its output (125,000 bytes in each of the six layers). //
+//                                                                            //
 // Operators are identified by their first output tensor index               //
 // (node->outputs->data[0]), which is unique in the graph.                    //
 // The runner calls BertPlanSetModel() before AllocateTensors(); if it does  //
@@ -78,7 +83,7 @@ bool BertPlanGetConst(int t, int8_t* v);
 // ---- Eval time ----------------------------------------------------------------
 enum BertOpAction {
   kBertRun = 0,   // execute normally
-  kBertSkip = 1,  // dead: nothing reads the outputs, do nothing
+  kBertSkip = 1,  // dead, or constant and never read (5.): do nothing
   kBertFill = 2,  // outputs are constant: fill with *fill_value
 };
 BertOpAction BertPlanAction(const TfLiteNode* node, int8_t* fill_value);
