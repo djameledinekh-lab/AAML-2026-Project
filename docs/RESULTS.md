@@ -13,6 +13,7 @@ Unmeasured entries are marked `[NOT RUN YET]`.
 | v1 (board, OP_PROFILE on) | GEMM NPU (bitstream v1, WNS -0.145 ns: not valid for submission) | plan + fast CPU kernels | 5/5 PASS | 3,695,158,761 | 738.3-739.6 M cycles (~11.4 s) |
 | v3 (board, OP_PROFILE on) | GEMM NPU + elementwise engine + row sums (bitstream v3) | plan (incl. index-0-only) + NPU elementwise + fast kernels | 5/5 PASS | 399,313,584 | 79.68-80.43 M cycles (~1.23 s) |
 | **v3 (board, graded configuration: distributed `project.mk`, no profiler)** | same | same | **5/5 PASS** | **397,896,138** | **79.39-80.16 M cycles (~1.22 s)** |
+| **v3 + MEAN thresholds (board, graded configuration)** | same bitstream v3 | v3 software + MEAN without float (`project/mean_table.h`) | **5/5 PASS** | **356,635,737** | **71.13-71.88 M cycles (~1.10 s)** |
 
 Speed-up of v3 (graded configuration) over the CPU-only template:
 263,170,316,212 / 397,896,138 = **661x**. v1 to v3, both with the profiler:
@@ -25,6 +26,16 @@ Board logs, 13 Dec 2026, bitstream v3 (WNS +0.211 ns, WHS +0.013 ns):
   day (the identity-matrix size moved out of `.sbss`, see the comment there),
   `make sw_clean` and a full software build. Per test case: 80,160,356 /
   79,406,885 / 79,407,619 / 79,391,545 / 79,529,733 cycles.
+
+MEAN thresholds, 14 Dec 2026: same bitstream v3, rebuilt and run on a second
+PC and board. The v3 software measured there the same day gives 397,830,165
+cycles (5/5 PASS), so the change saves 10.4 % (263,170,316,212 / 356,635,737 =
+**738x** over the CPU template). Per test case: 71,882,858 / 71,128,699 /
+71,155,253 / 71,185,440 / 71,283,487 cycles. With the profiler (test case 0,
+72,434,250 cycles), MEAN takes 966,559 cycles instead of 8,875,273. Host check:
+5/5 public inputs and 200/200 random inputs (seeds 7 and 2026) bit-identical;
+`mean_test`: 28,745,209 sums, 0 wrong. The time added to Prepare was not
+measured.
 
 ## 2. Per-operator profile
 
@@ -103,9 +114,8 @@ elementwise 130 EWRUNs, 8,683 k elements, engine busy 8,841 k cycles. Static
 plan: 26 constant tensors, 12 row-identical tensors, 43 index-0-only tensors,
 62 operators skipped and 7 filled per inference.
 
-Remaining CPU-bound work: SOFTMAX (23.6 %) and MEAN (11.0 %) are the next
-targets (the split of MEAN's cost between row sums and the per-row rescale has
-not been measured).
+Remaining CPU-bound work in this profile: SOFTMAX (23.6 %) and MEAN (11.0 %).
+MEAN was reduced afterwards (section 1, MEAN thresholds).
 
 ## 3. Simulation estimates (Verilator, DDR3-like memory model)
 
