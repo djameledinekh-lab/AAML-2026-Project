@@ -1,0 +1,31 @@
+% =============================================================================
+%  numbers.tex -- headline measurements, shared by slides.tex, briefing.tex and
+%  speech.tex. Every value comes from a real board run or a Vivado report and
+%  is also recorded, with its version, in ../docs/RESULTS.md. Change a number
+%  here and in RESULTS.md together.
+% =============================================================================
+
+% ---- CPU-only template (the specification's example output, 5 samples) ------
+\newcommand{\TmplTotal}{263{,}170{,}316{,}212}
+\newcommand{\TmplPerInf}{52.63\,G}          % cycles per inference
+\newcommand{\TmplSec}{809.8\,s}             % at 65 MHz
+
+% ---- Step 1 (bitstream v1: GEMM engine only; timing NOT met, not submitted) --
+\newcommand{\StepOnePerInf}{739\,M}
+\newcommand{\StepOneSec}{11.4\,s}
+
+% ---- Final design, graded configuration: bitstream v3, the TAs' project.mk, no
+%      profiler; board run of 13 Dec 2026 (the headline: this is what is ranked)
+\newcommand{\FinalTotal}{397{,}896{,}138}   % 5 samples
+\newcommand{\FinalPerInf}{79.6\,M}          % 79.39-80.16 M per sample
+\newcommand{\FinalSec}{1.22\,s}
+\newcommand{\Speedup}{661}                  % 263,170,316,212 / 397,896,138 = 661.4
+
+% ---- Same design with the per-operator profiler on (OP_PROFILE), board run of
+%      13 Dec 2026: the source of every profile share on the slides ------------
+\newcommand{\ProfTotal}{399{,}313{,}584}    % 5 samples
+\newcommand{\ProfPerInf}{79.9\,M}           % 79.68-80.43 M per sample
+
+% ---- Implementation, bitstream v3 (Vivado 2024.1, post-route, 65 MHz) --------
+\newcommand{\WNS}{+0.211\,ns}
+\newcommand{\WHS}{+0.013\,ns}

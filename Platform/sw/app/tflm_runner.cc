@@ -11,6 +11,8 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "tflm_ops.h"
 #include "op_profiler.h"
+#include "npu_driver.h"
+#include "bert_plan.h"  // static execution plan (project/bert_plan.h)
 
 #include <new>
 
@@ -67,6 +69,11 @@ void tflm_run_inference(void) {
   ProjectOpResolver resolver;
   tflm_register_project_ops(&resolver);
 
+  // Static plan: the patched kernels record constant tensors while
+  // AllocateTensors() runs their Prepare; dead/constant ops are then skipped
+  // or filled at Eval (bert_plan.h). Must run before AllocateTensors().
+  BertPlanSetModel(model);
+
   tflite::MicroInterpreter interpreter(model, resolver, tensor_arena,
                                        sizeof(tensor_arena), nullptr,
                                        OP_PROFILER_PTR);
@@ -96,6 +103,7 @@ void tflm_run_inference(void) {
     printf("Running inference...\n");
 #if defined(OP_PROFILE) && OP_PROFILE
     g_op_profiler->Reset();
+    NpuStatsReset();  // NPU counters of this inference (npu_driver.h)
 #endif
     uint64_t start_cycles = perf_get_mcycle64();
     TfLiteStatus status = interpreter.Invoke();
@@ -118,6 +126,8 @@ void tflm_run_inference(void) {
 #if defined(OP_PROFILE) && OP_PROFILE
     g_op_profiler->Print(cycles, kProfileDetail,
                         sizeof(kProfileDetail) / sizeof(kProfileDetail[0]));
+    NpuStatsPrint();
+    BertPlanPrintSummary();  // skipped / filled ops of this inference
 #endif
   }
 

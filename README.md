@@ -1,4 +1,96 @@
 # Final Project: BERT-Medium Accelerator
 
+> Team: the steps left before the submission are in [`ONBOARDING.md`](ONBOARDING.md).
+
+Team 3, AAML 2026 (NYCU 535511). INT8 BERT-Medium (sequence length 125) on the
+TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
+
+## Summary
+
+* **NPU GEMM engine** (`Platform/hw/srcs/NPU.v`): one instruction computes a
+  complete quantized matrix product in DDR3 (bias, zero points and TFLite
+  requantisation included). A 2 x 16 output-stationary array of 4-wide int8
+  dot-product PEs (128 MAC/cycle), a double-buffered weight buffer overlapped
+  with computation, and AXI4 burst reader/writer engines. Used by every
+  `FULLY_CONNECTED` and `BATCH_MATMUL`.
+* **NPU elementwise engine** (`Platform/hw/srcs/npu_ew.v`): int8
+  `ADD`/`SUB`/`MUL`/`SQUARED_DIFFERENCE` with broadcasting, one element per
+  cycle, bit-exact with TFLite, plus per-row sums of its output (used by the
+  LayerNorm `MEAN`s).
+* **Software** (`Platform/sw/project`, `Platform/sw/tflm_patches`): a static
+  execution plan that skips work proven identical for any input (constant
+  tensors, dead operators, row-identical and index-0-only tensors), fast exact
+  CPU kernels for the remaining operators (softmax, mean, RSQRT table), and the
+  NPU driver.
+* Every output is **bit-exact** with the stock TFLite Micro kernels (5/5 golden
+  tests on the board; 100/100 random inputs identical on the host check).
+
+Board result (bitstream v3, 65 MHz, WNS +0.211 ns, the distributed
+`project.mk`, no profiler): 5/5 golden tests PASS, 397,896,138 cycles for the
+5 samples (about 79.6 M cycles or 1.22 s per inference), 661x faster than the
+CPU-only template. Details (profile, utilisation, timing):
+[`docs/RESULTS.md`](docs/RESULTS.md).
+
+## Build and run
+
+Unchanged from the template, with the `Platform/sw/project.mk` distributed for
+the project (BERT-Medium model, 8,000,000-byte tensor arena):
+
+```
+cd Platform
+make prog && make run
+```
+
+Optional checks (not needed for grading):
+
+* `Platform/hw/sim/run_sim.sh`: Verilator testbench of the NPU (random GEMMs and
+  elementwise jobs under random AXI timing, bit-exact against a C model).
+* `make -C Platform/sw/host check`: the full model on the PC with a bit-exact C
+  model of the NPU, compared with the stock kernels on the golden tests and on
+  100 random inputs.
+
+## Documentation
+
+| File | Content |
+|---|---|
+| [`docs/DESIGN.md`](docs/DESIGN.md) | Overview: profiling, strategy, hardware and software architecture, instruction set |
+| [`docs/gemm-npu-walkthrough.md`](docs/gemm-npu-walkthrough.md) | GEMM path of the NPU, state machine by state machine |
+| [`docs/ew-engine-walkthrough.md`](docs/ew-engine-walkthrough.md) | Elementwise engine and row sums |
+| [`docs/software-walkthrough.md`](docs/software-walkthrough.md) | Static plan, kernels and driver |
+| [`docs/RESULTS.md`](docs/RESULTS.md) | Measured latency, profile, utilisation and timing |
+| [`presentation/`](presentation/) | Final presentation: slides, briefing and spoken text (LaTeX sources and PDFs); the slides PDF is also in `submission/` |
+
 ## Additional Comment
-Please specify any additional comment you want the TAs to know when grading your project.
+
+* Original model and memory layout (no custom `.tflite`, no custom memory
+  layout). Clock frequency unchanged: 65 MHz (`PLATFORM_CLOCK_HZ`).
+* `project.mk` is unchanged and not committed.
+* Hardware changes: `Platform/hw/srcs/NPU.v` and the new modules
+  `npu_reader.v`, `npu_writer.v`, `npu_pe_array.v`, `npu_requant.v`,
+  `npu_sdp_ram.v`, `npu_ew.v` in the same folder. The AXI interface is
+  unchanged.
+* Software changes: `Platform/sw/project/` (driver, plan, fast kernels),
+  `Platform/sw/tflm_patches/` (`reference/batch_matmul.h`,
+  `reference/fully_connected.h` and the kernel files of the operators listed
+  in `docs/DESIGN.md`), and `Platform/sw/app/tflm_runner.cc` (attaches the
+  static plan before `AllocateTensors()` and prints the NPU statistics under
+  `OP_PROFILE`).
+* Work that is skipped is skipped only when the output is provably identical
+  for every input (static analysis of the graph and of the quantisation
+  parameters; `Platform/sw/project/bert_plan.h` documents each rule).
+* Work done in Prepare (inside `AllocateTensors()`, once, before the measured
+  `Invoke()` calls), as the TAs asked to state:
+  * constant detection for int8 `ADD`, `SUB`, `MUL` and `SQUARED_DIFFERENCE`
+    with a constant operand: the operator's own integer arithmetic is
+    evaluated on the 256 possible int8 values of the other input
+    (`Platform/sw/project/kernel_hooks.cc`, called from the patched kernels'
+    Prepare);
+  * `SOFTMAX` whose input row is constant: the constant output row is
+    computed once, with the stock arithmetic;
+  * `RSQRT`: a 256-entry table of the kernel's own `RsqrtEvalQuantized()`
+    (`tflm_patches/.../kernels/elementwise.cc`).
+
+  The graph passes of the plan (dead operators, row-identical and row-0-only
+  tensors) run once, at the first `Eval`, inside the first measured
+  inference. No weights are rearranged and the model file is the original
+  one.

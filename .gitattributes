@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts keep LF endings on every checkout (bash cannot run CRLF scripts).
+*.sh text eol=lf

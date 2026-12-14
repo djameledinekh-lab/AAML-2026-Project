@@ -12,6 +12,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
+//----------------------------------------------------------------------------//
+// AAML 2026 final project (Team 3): patched copy of the TFLM kernel.          //
+// Changes are marked "AAML:"; everything else is the stock TFLM code.         //
+//  - Eval: skip dead ops / fill constant outputs (static plan, bert_plan.h),  //
+//    then the fast path (fast_ops.h); the stock code remains the fallback.    //
+//----------------------------------------------------------------------------//
 #include "tensorflow/lite/kernels/internal/reference/transpose.h"
 
 #include "tensorflow/lite/c/common.h"
@@ -20,6 +26,7 @@ limitations under the License.
 #include "tensorflow/lite/kernels/kernel_util.h"
 #include "tensorflow/lite/micro/kernels/kernel_util.h"
 #include "tensorflow/lite/micro/micro_log.h"
+#include "kernel_hooks.h"  // AAML: plan + fast paths
 
 namespace tflite {
 namespace {
@@ -90,6 +97,20 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
       tflite::micro::GetEvalInput(context, node, kInputTensor);
   TfLiteEvalTensor* output =
       tflite::micro::GetEvalOutput(context, node, kOutputTensor);
+
+  // AAML: dead op -> nothing; constant output -> fill (static plan).
+  if (BertPlanHandle(node, output)) return kTfLiteOk;
+  // AAML: int8 permutation that keeps the last axis -> copy whole rows (on
+  // the NPU for large tensors); only index 0 of the invariant axis when
+  // that is all its readers use (row-0-only output, bert_plan.h).
+  int row0_axis = -1;
+  if (!BertPlanRow0Only(node->outputs->data[0], &row0_axis)) row0_axis = -1;
+  if (input->type == kTfLiteInt8 &&
+      fast_ops::TransposeInt8(perm_data, size, tflite::micro::GetTensorShape(input),
+                              tflite::micro::GetTensorData<int8_t>(input),
+                              tflite::micro::GetTensorData<int8_t>(output), row0_axis))
+    return kTfLiteOk;
+
   switch (input->type) {
     case kTfLiteFloat32:
       reference_ops::Transpose(params, tflite::micro::GetTensorShape(input),
