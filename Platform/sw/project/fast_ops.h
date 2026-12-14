@@ -23,8 +23,8 @@
 //   tables in hardware and produces one output byte per cycle.               //
 // * SOFTMAX int8 -> int8: exp() of the 256 possible (x - row max) values is  //
 //   tabulated once per call instead of being evaluated twice per element.   //
-// * MEAN over the last axis: plain row sums, then the reference's own       //
-//   per-output float formula.                                                //
+// * MEAN over the last axis: plain row sums, then a search in a table of    //
+//   thresholds built with the reference's float formula (mean_table.h).     //
 // * TRANSPOSE of 4-D int8 tensors that keep the last axis: memcpy of rows.  //
 //                                                                            //
 // Checked bit for bit against the reference build on the host               //
@@ -70,10 +70,13 @@ void SoftmaxInt8(const tflite::SoftmaxParams& params, const tflite::RuntimeShape
 // (same scale and zero point). Returns false if not applicable.
 // row_sums: the int8 row sums of `in` if already known (NpuRowSums), else
 // nullptr (the rows are summed here).
+// thresholds: table built at Prepare time (mean_table.h) that replaces the
+// float formula when the scales differ, or nullptr.
 bool MeanLastAxisInt8(const int8_t* in, int rows, int depth, int8_t* out,
                       bool same_quant, int32_t input_zp, float input_scale,
                       int32_t output_zp, float output_scale,
-                      const int32_t* row_sums = nullptr);
+                      const int32_t* row_sums = nullptr,
+                      const int32_t* thresholds = nullptr);
 
 // Row sums of `data` (rows x cols int8) kept by the NPU elementwise engine,
 // if `data` is exactly the output of the last elementwise job and that job

@@ -71,7 +71,13 @@ application does not do it, by the first plan call, from the built-in model).
   fixed-point multiply.
 * **MEAN** over the last axis: row sums from the NPU (SUMRD) when the input was
   produced by the previous elementwise job, otherwise word-parallel (SWAR) sums
-  on the CPU; then the reference's own per-row formula.
+  on the CPU; then the output of each row. The reference rescales the sum in
+  float, which this CPU (no FPU) emulates in software. The output is a
+  non-decreasing function of the integer row sum, so Prepare computes, with the
+  reference's own float formula, the smallest sum that reaches each of the 255
+  output levels above -128; Eval is a binary search in that table (8 steps, no
+  float, `project/mean_table.h`). `make -C Platform/sw/host mean_test` compares
+  it with the float formula for every possible sum of the 34 MEANs.
 * **RSQRT** (`kernels/elementwise.cc`): a 256-entry table built at Prepare time
   with TFLM's own function.
 * **TRANSPOSE / RESHAPE**: large copies run on the NPU (GEMM against an identity

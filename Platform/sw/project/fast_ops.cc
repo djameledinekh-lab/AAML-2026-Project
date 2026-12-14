@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "bert_plan.h"
+#include "mean_table.h"
 #include "npu_driver.h"
 
 #include <algorithm>
@@ -478,7 +479,8 @@ const int32_t* NpuRowSums(const int8_t* data, int rows, int cols) {
 
 bool MeanLastAxisInt8(const int8_t* in, int rows, int depth, int8_t* out,
                       bool same_quant, int32_t input_zp, float input_scale,
-                      int32_t output_zp, float output_scale, const int32_t* row_sums) {
+                      int32_t output_zp, float output_scale, const int32_t* row_sums,
+                      const int32_t* thresholds) {
   if (depth <= 0) return false;
   const float scale = input_scale / output_scale;
   const float bias = -input_zp * scale;
@@ -487,14 +489,10 @@ bool MeanLastAxisInt8(const int8_t* in, int rows, int depth, int8_t* out,
     const int32_t s = row_sums ? row_sums[r] : SumInt8(x, depth);
     if (same_quant) {
       out[r] = (int8_t)(s / depth);                 // reference_ops::Mean
+    } else if (thresholds) {                        // same result, no float
+      out[r] = MeanFromSum(thresholds, s);
     } else {                                        // QuantizedMeanOrSum
-      const float float_mean = static_cast<float>(s) / static_cast<float>(depth);
-      float result = tflite::TfLiteMin(
-          tflite::TfLiteRound(float_mean * scale + bias) + output_zp,
-          static_cast<float>(std::numeric_limits<int8_t>::max()));
-      result = tflite::TfLiteMax(result,
-                                 static_cast<float>(std::numeric_limits<int8_t>::min()));
-      out[r] = static_cast<int8_t>(result);
+      out[r] = MeanFloat(s, depth, scale, bias, output_zp);
     }
   }
   return true;

@@ -18,6 +18,7 @@ limitations under the License.
 // Changes are marked "AAML:"; everything else is the stock TFLM code.         //
 //  - Eval: skip dead ops / fill constant outputs (static plan, bert_plan.h),  //
 //    then the fast path (fast_ops.h); the stock code remains the fallback.    //
+//  - Prepare: thresholds that replace MEAN's float rescale (mean_table.h).    //
 //----------------------------------------------------------------------------//
 #include "tensorflow/lite/kernels/internal/reference/reduce.h"
 
@@ -32,11 +33,21 @@ limitations under the License.
 #include "tensorflow/lite/micro/kernels/reduce.h"
 #include "tensorflow/lite/micro/micro_utils.h"
 #include "kernel_hooks.h"  // AAML: plan + fast paths
+#include "mean_table.h"    // AAML: MEAN without float
 
 namespace tflite {
 
+// AAML: the stock op data first (the stock helpers see an OpDataReduce*),
+// followed by the MEAN thresholds, or nullptr to keep the float formula.
+struct OpDataReduceAaml {
+  OpDataReduce base;
+  int32_t* mean_thresholds;
+};
+
 void* InitReduce(TfLiteContext* context, const char* buffer, size_t length) {
-  return context->AllocatePersistentBuffer(context, sizeof(OpDataReduce));
+  void* data = context->AllocatePersistentBuffer(context, sizeof(OpDataReduceAaml));
+  if (data) static_cast<OpDataReduceAaml*>(data)->mean_thresholds = nullptr;
+  return data;
 }
 
 TfLiteStatus PrepareMax(TfLiteContext* context, TfLiteNode* node) {
@@ -47,6 +58,35 @@ TfLiteStatus PrepareMax(TfLiteContext* context, TfLiteNode* node) {
 TfLiteStatus PrepareMeanOrSum(TfLiteContext* context, TfLiteNode* node) {
   return PrepareMeanOrSumHelper(context, node,
                                 static_cast<OpDataReduce*>(node->user_data));
+}
+
+// AAML: stock Prepare, then the threshold table of an int8 MEAN over the last
+// axis whose input and output scales differ (the case that used float in Eval).
+TfLiteStatus PrepareMean(TfLiteContext* context, TfLiteNode* node) {
+  TF_LITE_ENSURE_OK(context, PrepareMeanOrSum(context, node));
+  OpDataReduceAaml* data = static_cast<OpDataReduceAaml*>(node->user_data);
+  MicroContext* micro_context = GetMicroContext(context);
+  TfLiteTensor* input = micro_context->AllocateTempInputTensor(node, 0);
+  TfLiteTensor* axis = micro_context->AllocateTempInputTensor(node, 1);
+  bool last_axis = false;
+  int depth = 0;
+  if (input->type == kTfLiteInt8 && IsConstantTensor(axis) && NumElements(axis) == 1) {
+    const int rank = NumDimensions(input);
+    const int a = GetTensorData<int32_t>(axis)[0];
+    last_axis = rank >= 1 && (a == rank - 1 || a == -1);
+    if (last_axis) depth = SizeOfDimension(input, rank - 1);
+  }
+  micro_context->DeallocateTempTfLiteTensor(input);
+  micro_context->DeallocateTempTfLiteTensor(axis);
+  const OpDataReduce& d = data->base;
+  if (!last_axis || (d.input_zp == d.output_zp && d.input_scale == d.output_scale))
+    return kTfLiteOk;
+  int32_t* thr = static_cast<int32_t*>(context->AllocatePersistentBuffer(
+      context, fast_ops::kMeanThresholds * sizeof(int32_t)));
+  if (thr && fast_ops::BuildMeanThresholds(depth, d.input_zp, d.input_scale, d.output_zp,
+                                           d.output_scale, thr))
+    data->mean_thresholds = thr;
+  return kTfLiteOk;
 }
 
 TfLiteStatus EvalMean(TfLiteContext* context, TfLiteNode* node) {
@@ -85,7 +125,9 @@ TfLiteStatus EvalMean(TfLiteContext* context, TfLiteNode* node) {
       if (fast_ops::MeanLastAxisInt8(in_data, rows, depth,
                                      tflite::micro::GetTensorData<int8_t>(output),
                                      same, op_data->input_zp, op_data->input_scale,
-                                     op_data->output_zp, op_data->output_scale, sums))
+                                     op_data->output_zp, op_data->output_scale, sums,
+                                     static_cast<OpDataReduceAaml*>(node->user_data)
+                                         ->mean_thresholds))
         return kTfLiteOk;
     }
   }
@@ -103,7 +145,7 @@ TfLiteStatus EvalSum(TfLiteContext* context, TfLiteNode* node) {
 }
 
 TfLiteRegistration Register_MEAN() {
-  return tflite::micro::RegisterOp(InitReduce, PrepareMeanOrSum, EvalMean);
+  return tflite::micro::RegisterOp(InitReduce, PrepareMean, EvalMean);
 }
 
 TfLiteRegistration Register_REDUCE_MAX() {
