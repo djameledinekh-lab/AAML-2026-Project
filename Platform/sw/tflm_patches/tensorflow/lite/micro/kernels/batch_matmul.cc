@@ -16,13 +16,14 @@ limitations under the License.
 // AAML 2026 final project (Team 3): patched copy of the course's kernel.      //
 // Changes are marked "AAML:"; the int8 GEMM itself goes to the NPU in        //
 // reference/batch_matmul.h. Here: skip dead ops (static plan, bert_plan.h)   //
-// and the constant-left-operand shortcut (fast_ops.h).                       //
+// and the constant / two-valued left operand shortcuts (fast_ops.h).         //
 //----------------------------------------------------------------------------//
 
 #include "tensorflow/lite/kernels/internal/reference/batch_matmul.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 #include "tensorflow/lite/core/c/common.h"
@@ -522,6 +523,39 @@ TfLiteStatus BatchMatMulEval(TfLiteContext* context, TfLiteNode* node) {
             op_data->quantization->output_activation_max,
             tflite::micro::GetTensorData<int8_t>(output),
             !row0_only))
+      return kTfLiteOk;
+  }
+
+  // AAML: constant left operand, but the shortcut above did not apply. Its
+  // producer may have left it unwritten (bert_plan.h, 5.): write it now.
+  if (lhs->type == kTfLiteInt8 &&
+      BertPlanGetConst(node->inputs->data[kInputLhsTensor], &c_lhs))
+    memset(lhs->data.int8, c_lhs, orig_lhs_shape.FlatSize());
+
+  // AAML: left operand with only its zero point and one other value per row
+  // (attention probabilities): sums of rows of the right operand.
+  if (lhs->type == kTfLiteInt8 && rhs->type == kTfLiteInt8 && !adj_x && !adj_y &&
+      op_data->quantization != nullptr && orig_lhs_shape.DimensionsCount() >= 2 &&
+      orig_rhs_shape.DimensionsCount() == orig_lhs_shape.DimensionsCount()) {
+    const int r = orig_lhs_shape.DimensionsCount();
+    const int m = orig_lhs_shape.Dims(r - 2);
+    const int k = orig_lhs_shape.Dims(r - 1);
+    const int n = orig_rhs_shape.Dims(r - 1);
+    const int batches = orig_lhs_shape.FlatSize() / (m * k);
+    if (orig_rhs_shape.Dims(r - 2) == k &&
+        orig_rhs_shape.FlatSize() == batches * k * n &&
+        tflite::micro::GetTensorShape(output).FlatSize() == batches * m * n &&
+        fast_ops::BatchMatMulMaskedLhsInt8(
+            tflite::micro::GetTensorData<int8_t>(lhs),
+            tflite::micro::GetTensorData<int8_t>(rhs), batches, m, k, n,
+            -op_data->quantization->lhs_zero_point,
+            -op_data->quantization->rhs_zero_point,
+            op_data->quantization->output_multiplier,
+            op_data->quantization->output_shift,
+            op_data->quantization->output_zero_point,
+            op_data->quantization->output_activation_min,
+            op_data->quantization->output_activation_max,
+            tflite::micro::GetTensorData<int8_t>(output)))
       return kTfLiteOk;
   }
 

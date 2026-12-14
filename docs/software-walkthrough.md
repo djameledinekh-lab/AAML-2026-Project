@@ -69,6 +69,21 @@ application does not do it, by the first plan call, from the built-in model).
 * **SOFTMAX**: `exp` of the 256 possible differences `x - max` is tabulated
   once per call; the final rescaling uses an exact 64-bit form of the reference's
   fixed-point multiply.
+  All 8 SOFTMAX of the model have `diff_min = 0` and take a shorter path: the
+  reference then ignores every element below the row maximum (output -128), and
+  the elements equal to it all get the same value, which depends on their number
+  only. Constant rows are found 4 bytes at a time and filled at once
+  (`project/softmax_uniform.h`). `make -C Platform/sw/host softmax_test`
+  compares it with the reference. In the six constant-attention layers the
+  output is not even written: the only reader, BATCH_MATMUL, uses the recorded
+  constant (`bert_plan.h`, 5.).
+* **BATCH_MATMUL P.V** (attention times values): after such a SOFTMAX, each row
+  of P holds only its zero point and one other value p, so an output row is p
+  times the sum of the selected rows of V. The sum starts from zero or from the
+  sum of all rows, whichever reads fewer rows of V; equal constant rows of P are
+  copied (`project/masked_matmul.h`, host target `masked_test`). The output
+  stage is the reference's double rounding in fewer operations
+  (`project/fast_requant.h`, host target `requant_test`).
 * **MEAN** over the last axis: row sums from the NPU (SUMRD) when the input was
   produced by the previous elementwise job, otherwise word-parallel (SWAR) sums
   on the CPU; then the output of each row. The reference rescales the sum in

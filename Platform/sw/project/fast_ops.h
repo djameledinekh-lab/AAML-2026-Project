@@ -23,6 +23,8 @@
 //   tables in hardware and produces one output byte per cycle.               //
 // * SOFTMAX int8 -> int8: exp() of the 256 possible (x - row max) values is  //
 //   tabulated once per call instead of being evaluated twice per element.   //
+//   With diff_min = 0 (all of BERT-Medium) only the number of row maxima     //
+//   matters, and no exp() is needed (softmax_uniform.h).                     //
 // * MEAN over the last axis: plain row sums, then a search in a table of    //
 //   thresholds built with the reference's float formula (mean_table.h).     //
 // * TRANSPOSE of 4-D int8 tensors that keep the last axis: memcpy of rows.  //
@@ -122,6 +124,16 @@ bool BatchMatMulConstLhsInt8(int8_t c, int batches, int m, int k, int n,
                              int32_t in_off, int32_t f_off, int32_t out_mult,
                              int out_shift, int32_t out_off, int32_t act_min,
                              int32_t act_max, int8_t* out, bool replicate = true);
+
+// BATCH_MATMUL int8 whose left operand has, in each row, only its zero point
+// and one other value (attention after a diff_min = 0 softmax): sums of rows
+// of the right operand instead of products (masked_matmul.h). rhs is
+// [B][K][N]. Returns false if the left operand is not of that form; `out` may
+// then be partly written and the caller must compute it entirely.
+bool BatchMatMulMaskedLhsInt8(const int8_t* lhs, const int8_t* rhs, int batches, int m,
+                              int k, int n, int32_t in_off, int32_t f_off,
+                              int32_t out_mult, int out_shift, int32_t out_off,
+                              int32_t act_min, int32_t act_max, int8_t* out);
 
 // out rows 1..rows-1 = out row 0 (row length `len` bytes). Large copies run
 // on the NPU elementwise engine (identity MUL, see CopyInt8).

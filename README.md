@@ -26,8 +26,8 @@ TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
   tests on the board; 100/100 random inputs identical on the host check).
 
 Board result (bitstream v3, 65 MHz, WNS +0.211 ns, the distributed
-`project.mk`, no profiler): 5/5 golden tests PASS, 356,635,737 cycles for the
-5 samples (about 71.3 M cycles or 1.10 s per inference), 738x faster than the
+`project.mk`, no profiler): 5/5 golden tests PASS, 269,117,974 cycles for the
+5 samples (about 53.8 M cycles or 0.83 s per inference), 978x faster than the
 CPU-only template. Details (profile, utilisation, timing):
 [`docs/RESULTS.md`](docs/RESULTS.md).
 
