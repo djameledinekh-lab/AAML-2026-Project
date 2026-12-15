@@ -56,18 +56,19 @@ Measured profiles of each step are in [`RESULTS.md`](RESULTS.md).
 | Driver | `project/npu_driver.*` | Instruction encoding, parameter checks, cache maintenance; on the host build, a bit-exact C++ model of every instruction |
 | GEMM kernels | `tflm_patches/.../reference/fully_connected.h`, `reference/batch_matmul.h` | int8 overloads that send the product to the NPU (required modifications) |
 | Static plan | `project/bert_plan.*`, `project/kernel_hooks.*` | Constant tensors, dead operators, row-identical and index-0-only tensors |
-| Fast kernels | `project/fast_ops.*` | Elementwise dispatch to the NPU, softmax, mean, transposes and copies |
+| Fast kernels | `project/fast_ops.*`, `mean_table.h`, `softmax_uniform.h`, `masked_matmul.h`, `fast_requant.h` | Elementwise dispatch to the NPU, softmax, mean, attention product P.V, transposes and copies |
 | Kernel patches | `tflm_patches/.../kernels/*.cc` | Call the plan and the fast kernels; fall back to the stock code otherwise |
 
 Details: [`software-walkthrough.md`](software-walkthrough.md).
 
 ## 4. Correctness argument
 
-Every change computes exactly the integer arithmetic of the TFLite Micro
-reference kernel it replaces; nothing is approximated. Three levels of checks:
+Every kernel gives the same output bytes as the TFLite Micro reference kernel
+it replaces; nothing is approximated. Three levels of checks:
 
 1. Verilator: random GEMM and elementwise jobs under random AXI timing,
    compared byte for byte with C models that use TFLite's own requantisation.
 2. Host: the whole model with the NPU model, compared with the stock kernels on
-   the 5 public inputs and 100 random inputs (identical outputs, bit for bit).
+   the 5 public inputs and 200 random inputs (identical outputs, bit for bit).
+   Each new CPU kernel is also compared alone with the reference.
 3. Board: `make prog && make run`, 5/5 golden tests.

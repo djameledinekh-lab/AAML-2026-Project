@@ -1,7 +1,5 @@
 # Final Project: BERT-Medium Accelerator
 
-> Team: the steps left before the submission are in [`ONBOARDING.md`](ONBOARDING.md).
-
 Team 3, AAML 2026 (NYCU 535511). INT8 BERT-Medium (sequence length 125) on the
 TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
 
@@ -11,8 +9,10 @@ TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
   complete quantized matrix product in DDR3 (bias, zero points and TFLite
   requantisation included). A 2 x 16 output-stationary array of 4-wide int8
   dot-product PEs (128 MAC/cycle), a double-buffered weight buffer overlapped
-  with computation, and AXI4 burst reader/writer engines. Used by every
-  `FULLY_CONNECTED` and `BATCH_MATMUL`.
+  with computation, and AXI4 burst reader/writer engines. Used by
+  `FULLY_CONNECTED` and `BATCH_MATMUL`. (In BERT-Medium, the attention products
+  P.V reduce to sums of rows of V and are computed on the CPU: see
+  `docs/software-walkthrough.md`, section 4.)
 * **NPU elementwise engine** (`Platform/hw/srcs/npu_ew.v`): int8
   `ADD`/`SUB`/`MUL`/`SQUARED_DIFFERENCE` with broadcasting, one element per
   cycle, bit-exact with TFLite, plus per-row sums of its output (used by the
@@ -23,7 +23,7 @@ TinyRISC-V SoC (Arty A7-100T, 65 MHz) with a custom NPU.
   CPU kernels for the remaining operators (softmax, mean, RSQRT table), and the
   NPU driver.
 * Every output is **bit-exact** with the stock TFLite Micro kernels (5/5 golden
-  tests on the board; 100/100 random inputs identical on the host check).
+  tests on the board; 200/200 random inputs identical on the host check).
 
 Board result (bitstream v3, 65 MHz, WNS +0.211 ns, the distributed
 `project.mk`, no profiler): 5/5 golden tests PASS, 269,117,974 cycles for the
@@ -49,7 +49,25 @@ Optional checks (not needed for grading):
   model of the NPU, compared with the stock kernels on the golden tests and on
   100 random inputs.
 
+## Repository layout
+
+```
+Platform/hw/srcs/NPU.v, npu_*.v      NPU RTL (GEMM path + elementwise engine)
+Platform/hw/sim/                     Verilator testbench (run_sim.sh)
+Platform/sw/project/                 driver, static plan, fast kernels, profiler
+Platform/sw/tflm_patches/            patched TFLM kernels (copied over TFLM at build)
+Platform/sw/host/                    PC build of the model for bit-exact checks
+Platform/sw/app/tflm_runner.cc       attaches the static plan; prints NPU stats
+docs/                                design documents and measured results
+presentation/                        slides, briefing and spoken text
+submission/                          the files uploaded to E3 (repo link, slides PDF)
+```
+
 ## Documentation
+
+All the documents below are also in one PDF:
+[`docs/AAML2026_Team3_documentation.pdf`](docs/AAML2026_Team3_documentation.pdf)
+(made from these files by `docs/build_pdf.py`).
 
 | File | Content |
 |---|---|
