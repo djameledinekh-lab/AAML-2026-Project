@@ -105,8 +105,8 @@ Three FSMs run concurrently. They communicate only through **state flags**:
 | `cs_release_h` | sequencer, 8 cycles after a tile ended | `half_st[cs_h_rel] <= EMPTY` |
 
 At `run_go` all flags are reset to EMPTY (or `a_st = FULL` when FLAGS bit 1 says
-A is reused from the previous RUN: the Q, K and V projections share their input,
-so A is loaded once for three RUNs).
+A is reused from the previous RUN, for products that share their input A; the
+present driver never sets this bit).
 
 ### 3.1 Fetch planner (`fp_state`)
 

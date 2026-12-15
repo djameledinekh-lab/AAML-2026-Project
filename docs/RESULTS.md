@@ -106,8 +106,8 @@ The two required operators are 93.4 % of the template's time (one FC
 
 Shares in this section are the profiler's own (fraction of Invoke,
 truncated). The presentation's figure groups the operators and uses the
-profiled total as denominator (GEMM 93.5 %, 5.7 %, 42.6 % for the template, v1
-and v3).
+profiled total as denominator (GEMM 93.5 %, 5.7 %, 42.6 %, 59.7 % for the
+template, v1, v3 and v3 with the new CPU kernels).
 
 ### v1 (test case 0, 739.6 M cycles; GEMMs on the NPU, elementwise on the CPU)
 
@@ -157,7 +157,32 @@ plan: 26 constant tensors, 12 row-identical tensors, 43 index-0-only tensors,
 62 operators skipped and 7 filled per inference.
 
 Remaining CPU-bound work in this profile: SOFTMAX (23.6 %) and MEAN (11.0 %).
-Both were reduced afterwards (section 1).
+Both were reduced afterwards (section 1 and next table).
+
+### v3 with the new CPU kernels (test case 0, 54.81 M cycles; profiled total 54.31 M = 99.1 % of Invoke; board, 14 Dec 2026)
+
+| Operator | Calls | Cycles | Share | Runs on |
+|---|---|---|---|---|
+| FULLY_CONNECTED | 50 | 21,765,199 | 39.7 % | NPU (GEMM) |
+| BATCH_MATMUL | 16 | 10,662,117 | 19.4 % | QK^T: NPU (GEMM); P.V: CPU (sums of rows) |
+| MUL | 60 | 4,944,979 | 9.0 % | NPU (EW) |
+| ADD | 67 | 4,613,815 | 8.4 % | NPU (EW) |
+| SOFTMAX | 8 | 2,967,870 | 5.4 % | CPU (row maxima) |
+| TRANSPOSE | 32 | 2,359,032 | 4.3 % | NPU copies / CPU |
+| RESHAPE | 33 | 2,004,583 | 3.6 % | NPU copies / CPU |
+| SUB | 18 | 1,616,045 | 2.9 % | NPU (EW) |
+| SQUARED_DIFFERENCE | 17 | 1,547,999 | 2.8 % | NPU (EW) |
+| MEAN | 34 | 952,958 | 1.7 % | CPU (thresholds), NPU row sums |
+| TANH | 1 | 433,777 | 0.7 % | CPU (stock) |
+| GATHER | 1 | 263,623 | 0.4 % | CPU (stock) |
+| RSQRT | 17 | 88,511 | 0.1 % | CPU (table) |
+| QUANTIZE, CAST, STRIDED_SLICE, DEQUANTIZE | 4 | 91,261 | 0.1 % | CPU (stock) |
+
+5 samples with the profiler: 271,752,458 cycles (53.67-55.43 M per sample), 1.0 %
+more than without. NPU counters per inference (identical for the 5 cases): GEMM
+166 RUNs (16 with staged operands), 0 CPU fallbacks, 2,371,037 k MAC, NPU busy
+21,748 k cycles; elementwise 130 EWRUNs, 8,683 k elements, engine busy 8,842 k
+cycles. Static plan: 68 operators skipped and 1 filled per inference.
 
 ## 3. Simulation estimates (Verilator, DDR3-like memory model)
 
