@@ -1,8 +1,8 @@
 # Software walkthrough
 
-All files are under `Platform/sw/`. Every kernel change keeps the integer
-arithmetic of the TFLite Micro reference; where a fast path does not apply, the
-stock code runs.
+All files are under `Platform/sw/`. Every kernel gives the same output bytes as
+the TFLite Micro reference; where a fast path does not apply, the stock code
+runs.
 
 ## 1. NPU driver (`project/npu_driver.h/.cc`)
 
@@ -104,3 +104,23 @@ application does not do it, by the first plan call, from the built-in model).
 template's kernels (reference) and with all our patches plus the NPU model. It
 runs the 5 public inputs and 100 random inputs through both and requires
 identical outputs, bit for bit.
+
+The targets `mean_test`, `softmax_test`, `masked_test` and `requant_test` compare
+one kernel at a time with the reference. If the path of the repository contains
+spaces, add `OUT=<directory without spaces>`.
+
+## 6. Notes for changing the software
+
+* Run the host check first, then the board. A binary that uses an instruction
+  needs a bitstream that has it: SUMRD (funct3 3) exists from the v3 bitstream on
+  ([`RESULTS.md`](RESULTS.md)).
+* Per-operator profile on the board: add `APP_DEFINES += -DOP_PROFILE=1` to
+  `Platform/sw/project.mk` (local file, not committed). The graded build has no
+  profiler.
+* No small zero-initialised globals. GCC puts objects of at most 8 bytes in
+  `.sbss`, and the platform's `crt0.s` zeroes only `.bss` (`__bss_start` to
+  `__bss_end` in `runtime/linker.ld`), so such a variable starts with whatever
+  the previous program left in DDR3. Our state is kept in larger structs
+  (`bert_plan.cc`, `fast_ops.cc`). Check a build with
+  `riscv64-unknown-elf-objdump -t build/sw/main.elf | grep sbss`: only the
+  variables of the template, TFLM and newlib may appear.

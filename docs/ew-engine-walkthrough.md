@@ -148,7 +148,8 @@ squared differences (`SQUARED_DIFFERENCE`). Both are produced by an EWRUN just b
 
 The `MEAN` kernel uses these sums only if its input was produced by the immediately
 preceding operator in one elementwise job with the same address and shape (otherwise it
-sums the rows on the CPU). The per-row formula after the sum is TFLite's own, so the
+sums the rows on the CPU). The output of each row is then found in a table of
+thresholds computed with TFLite's own formula (`project/mean_table.h`), so the
 result is identical.
 
 ## 8. How it was verified
