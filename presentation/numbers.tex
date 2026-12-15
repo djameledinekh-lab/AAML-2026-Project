@@ -14,17 +14,24 @@
 \newcommand{\StepOnePerInf}{739\,M}
 \newcommand{\StepOneSec}{11.4\,s}
 
-% ---- Final design, graded configuration: bitstream v3, the TAs' project.mk, no
-%      profiler; board run of 13 Dec 2026 (the headline: this is what is ranked)
-\newcommand{\FinalTotal}{397{,}896{,}138}   % 5 samples
-\newcommand{\FinalPerInf}{79.6\,M}          % 79.39-80.16 M per sample
-\newcommand{\FinalSec}{1.22\,s}
-\newcommand{\Speedup}{661}                  % 263,170,316,212 / 397,896,138 = 661.4
+% ---- Step 2 (bitstream v3: + elementwise engine and row sums; graded
+%      configuration, board run of 13 Dec 2026) -------------------------------
+\newcommand{\StepTwoTotal}{397{,}896{,}138} % 5 samples
+\newcommand{\StepTwoPerInf}{79.6\,M}        % 79.39-80.16 M per sample
+\newcommand{\StepTwoSec}{1.22\,s}
+
+% ---- Step 3 = final design: same bitstream v3, new CPU kernels; graded
+%      configuration (the TAs' project.mk, no profiler), board run of
+%      14 Dec 2026 (the headline: this is what is ranked) ---------------------
+\newcommand{\FinalTotal}{269{,}117{,}974}   % 5 samples
+\newcommand{\FinalPerInf}{53.8\,M}          % 53.13-54.91 M per sample
+\newcommand{\FinalSec}{0.83\,s}
+\newcommand{\Speedup}{978}                  % 263,170,316,212 / 269,117,974 = 977.9
 
 % ---- Same design with the per-operator profiler on (OP_PROFILE), board run of
-%      13 Dec 2026: the source of every profile share on the slides ------------
-\newcommand{\ProfTotal}{399{,}313{,}584}    % 5 samples
-\newcommand{\ProfPerInf}{79.9\,M}           % 79.68-80.43 M per sample
+%      14 Dec 2026: the source of every profile share on the slides ------------
+\newcommand{\ProfTotal}{271{,}752{,}458}    % 5 samples
+\newcommand{\ProfPerInf}{54.4\,M}           % 53.67-55.43 M per sample
 
 % ---- Implementation, bitstream v3 (Vivado 2024.1, post-route, 65 MHz) --------
 \newcommand{\WNS}{+0.211\,ns}

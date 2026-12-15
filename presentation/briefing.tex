@@ -4,7 +4,7 @@
 %  arithmetic to know without a calculator, likely questions and the limits
 %  of what was measured. Companion of slides.tex and speech.tex.
 %  Sources: ../README.md, ../docs/*.md, ../Platform (code), board logs of
-%  12-13 Dec 2026, the specification (course lab site, project/final_project.md)
+%  12-14 Dec 2026, the specification (course lab site, project/final_project.md)
 %  and the TA answers in the course Discord channel #final-project.
 % =============================================================================
 \documentclass[10pt,a4paper]{article}
@@ -56,7 +56,7 @@
 {\centering
 {\LARGE\bfseries\color{tblue} An INT8 NPU for BERT-Medium on the TinyRISC-V SoC}\\[3pt]
 {\large Briefing for the final presentation: the slides explained, the numbers behind them,\\ and the questions to expect}\\[4pt]
-{\small Team 3: \MemberA\ and \MemberB\quad$\cdot$\quad sources: the repository (code, \texttt{docs/}), the board logs of 12--13 Dec 2026,
+{\small Team 3: \MemberA\ and \MemberB\quad$\cdot$\quad sources: the repository (code, \texttt{docs/}), the board logs of 12--14 Dec 2026,
 the specification and the TA answers on Discord}\par}
 \vspace{4pt}
 
@@ -88,15 +88,15 @@ B1--B4 & Backup & instruction set, full profile, timing per bitstream, verificat
 \bottomrule
 \end{tabularx}
 
-\textbf{Time plan} (\texttt{speech.pdf}): slides 1--3 in 1:30, slides 4--6 in 1:50, slides 7--8 in 1:10; about 4:30 in total,
-30 seconds of margin.
+\textbf{Time plan} (\texttt{speech.pdf}): slides 1--3 in 1:30, slides 4--6 in 1:45, slides 7--8 in 1:25; about 4:40 in total,
+20 seconds of margin.
 
 \begin{warnbox}{Still to decide or to do before the talk}
 \small
 \begin{enumerate}
-\item The \textbf{task assignment} (the member responsible for each part, who also presents it) and the second member's full name:
+\item The \textbf{task assignment} (the member responsible for each part, who also presents it):
 \texttt{team.tex}, then \texttt{./build.sh}. Every red ``[\dots?]'' mark in the PDFs disappears when it is filled.
-\item Merge the branch into \textbf{main} before 24 Dec 10:00; upload the slides PDF (\texttt{submission/}) and the repository link on E3;
+\item The code is in \textbf{main}; merge the updated presentation too, before 24 Dec 10:00; upload the slides PDF (\texttt{submission/}) and the repository link on E3;
 make the repository public after 10:00.
 \item Rehearse with a timer, twice, including the two hand-overs.
 \end{enumerate}
@@ -134,16 +134,19 @@ presents it (\texttt{team.tex}). The right table counts operator calls per infer
 Not every call of a type takes the same path: of the 162 elementwise calls, 130 become NPU jobs (EWRUN) and the small ones use 256-entry
 tables on the CPU; MEAN uses the NPU row sums only when its input was produced by the previous elementwise job; some calls of every type
 are skipped by the static plan.
+The 16 \texttt{BATCH\_MATMUL} calls are 8 times $QK^{\top}$ and 8 times $PV$. In the two layers whose attention is not constant, $QK^{\top}$ runs on
+the NPU (16 RUNs) and $PV$ is a sum of rows of $V$ on the CPU; in the six other layers $QK^{\top}$ is skipped and $PV$ needs only the column
+sums of $V$. The NPU path is still used for any product without this structure.
 ``Required'' marks the two operators the specification names. The static plan's counts come from the board log
-(``62 skipped, 7 filled'' per inference: the operators are either not executed, or their output is filled with a constant).
+(``68 skipped, 1 filled'' per inference: the operators are either not executed, or their output is filled with a constant).
 
 \subsection{Slide 3: profiling strategy}
 \textbf{How the profile is taken.} \texttt{OP\_PROFILE} (\texttt{Platform/sw/project/op\_profiler.*}) is a TFLM profiler that reads
 \texttt{mcycle} at the start and end of every operator's \texttt{Eval} and sums the cycles per operator type. It is enabled by one line in
-the local \texttt{project.mk}; the graded build does not have it. The profiled operators cover 99.3--99.9\,\% of
+the local \texttt{project.mk}; the graded build does not have it. The profiled operators cover 99.1--99.9\,\% of
 \texttt{Invoke()}; the rest is the interpreter's own loop.
 
-\textbf{The three bars} (test case 0; shares of the profiled cycles):
+\textbf{The four bars} (test case 0; shares of the profiled cycles):
 \begin{center}\small
 \begin{tabular}{@{}lrrrrrrr@{}}
 \toprule
@@ -151,16 +154,21 @@ version & profiled cycles & GEMM & elementwise & softmax & mean & transpose/resh
 \midrule
 CPU template & 52,635,089,323 & 93.5\,\% & 3.8\,\% & 1.8\,\% & 0.8\,\% & 0.1\,\% & 0.0\,\%\\
 Step 1 (v1) & 738,988,775 & 5.7\,\% & 84.9\,\% & 3.4\,\% & 3.5\,\% & 2.2\,\% & 0.3\,\%\\
-Final (v3) & 79,901,122 & 42.6\,\% & 15.9\,\% & 23.8\,\% & 11.1\,\% & 5.4\,\% & 1.1\,\%\\
+Step 2 (v3) & 79,901,122 & 42.6\,\% & 15.9\,\% & 23.8\,\% & 11.1\,\% & 5.4\,\% & 1.1\,\%\\
+Step 3, final (v3) & 54,311,769 & 59.7\,\% & 23.4\,\% & 5.5\,\% & 1.8\,\% & 8.0\,\% & 1.6\,\%\\
 \bottomrule
 \end{tabular}
 \end{center}
-Step 1 already contains the static plan and the fast CPU kernels, not only the GEMM engine. The profiler prints its own shares as a
-fraction of \texttt{Invoke()} and truncates them (for example FC 27.1\,\% in v3); the figure uses the profiled total and rounds, which is why
-the figure says 42.6\,\% for the GEMMs while the backup table lists 27.1\,\% $+$ 15.1\,\%. Both are correct for their denominators.
+Step 1 already contains the static plan and the first CPU kernels, not only the GEMM engine. Step 3 changes the software only: the bitstream
+is the one of step 2. The GEMM part of each bar is FC $+$ BMM; in step 3 it includes the $PV$ products computed on the CPU.
+The profiler prints its own shares as a
+fraction of \texttt{Invoke()} and truncates them (for example FC 39.7\,\%); the figure uses the profiled total and rounds, which is why
+the figure says 59.7\,\% for the GEMMs while the backup table lists 39.7\,\% $+$ 19.4\,\%. Both are correct for their denominators.
 
 \textbf{The point to make.} Amdahl's law in practice: after the GEMMs moved to hardware, the remaining 6.5\,\% of the template became 94\,\%
-of the new time, and its largest part (the LayerNorm and residual arithmetic) was not a matrix product at all.
+of the new time, and its largest part (the LayerNorm and residual arithmetic) was not a matrix product at all. The same happened after step 2:
+softmax and mean, 2.6\,\% of the template, had become 34.9\,\% of the time. The shares of the matrix products grow again in step 3
+because the total is smaller, not because they are slower (34.1\,M cycles in step 2, 32.4\,M now).
 
 \subsection{Slide 4: hardware architecture}
 \begin{center}\input{fig-arch}\end{center}
@@ -210,12 +218,12 @@ to fetch; computing it takes 63 groups $\times$ 128 k-words $=$ 8,064 cycles. Fe
 waits for weights. The whole FC: 32 tiles $\times$ 8,064 $\approx$ 258k cycles (on the CPU template the same layer takes about 486\,M).
 
 \textbf{Measured efficiency.} The driver counts $m\cdot n\cdot k$ of every RUN and the NPU's own cycle count:
-2,387,421\,k MAC in 21,977\,k cycles per inference $=$ 108.6 MAC/cycle $=$ 85\,\% of 128. This includes the identity GEMMs used as
+2,371,037\,k MAC in 21,748\,k cycles per inference $=$ 109.0 MAC/cycle $=$ 85\,\% of 128. This includes the identity GEMMs used as
 transposes and the zero-padded $K$ of the staged attention products, so it measures how busy the array is, not useful work only.
 
 \textbf{Special cases.} FFN2 ($K = 2048$): one row of $A$ is 512 words and Buffer A holds 32,768 words, so MBLK $= 64$ rows; the 125 rows
 take 2 blocks and the weights are streamed twice. Attention products have $K = 125$ (not a multiple of 4): the driver copies them to
-aligned scratch buffers and pads $K$ to 128 with $-a_{\mathrm{off}}$ in $A$ (so $A + a_{\mathrm{off}} = 0$) and 0 in $B$; 32 of the 182
+aligned scratch buffers and pads $K$ to 128 with $-a_{\mathrm{off}}$ in $A$ (so $A + a_{\mathrm{off}} = 0$) and 0 in $B$; 16 of the 166
 RUNs per inference are staged like this.
 
 \subsection{Slide 6: elementwise engine and row sums}
@@ -238,7 +246,7 @@ tensor that the previous elementwise job just produced then needs only the refer
 $125\times512$ bytes.
 
 \textbf{Measured.} 130 EWRUNs per inference, 8.68\,M elements in 8.84\,M engine cycles (0.98 elements per cycle including the table builds);
-the elementwise share fell from 84.9\,\% to 15.9\,\%.
+the four elementwise operators went from 627\,M cycles (step 1) to 12.7\,M, about 49 times less.
 
 \subsection{Slide 7: static plan and fast kernels}
 Each rule is exact for \emph{every} input; the decision uses only the graph and the quantisation parameters, never the input values
@@ -257,34 +265,52 @@ RESHAPE; the next FULLY\_CONNECTED computes one row and copies it.
 After the last attention only token 0 ([CLS]) reaches the classifier (\texttt{STRIDED\_SLICE}), so the output projection, both residual
 ADDs, both LayerNorms and the feed-forward network of the last layer compute 1 row instead of 125.
 \end{enumerate}
-Counts per inference (board log): 26 constant, 12 row-identical and 43 index-0-only tensors; 62 operator calls skipped, 7 filled with a
+A constant output is written only if an operator reads its bytes. The softmax outputs of the six constant layers are never read (the
+BATCH\_MATMUL kernel knows the constant), so these 6 $\times$ 125,000 bytes are not written any more.
+Counts per inference (board log): 26 constant, 12 row-identical and 43 index-0-only tensors; 68 operator calls skipped, 1 filled with a
 constant.
 
-\textbf{Fast kernels} (all bit-exact): SOFTMAX tabulates $\exp$ of the 256 possible differences $x - \max$ once per call and does the final
-rescale with an exact 64-bit form of the reference's fixed-point multiply; MEAN uses the NPU row sums when available, otherwise
-word-parallel sums (4 bytes per 32-bit operation); RSQRT uses a 256-entry table built at Prepare time with TFLM's own function; large
+\textbf{Step 3: three exact CPU kernels.} Same bitstream; 397,896,138 to 269,117,974 cycles for the 5 samples ($-32.4\,\%$).
+\begin{itemize}
+\item \textbf{MEAN} (8.88\,M $\to$ 0.95\,M cycles). The reference turns each row sum into an int8 with float arithmetic, which this CPU (no FPU) runs in
+software. The output depends on the sum only and never decreases when the sum increases, so 255 thresholds describe it completely. They
+are computed at Prepare time with the reference's own formula; at run time a binary search finds the output. The sums still come
+from the NPU row sums when available, otherwise from word-parallel sums (4 bytes per 32-bit operation).
+\item \textbf{SOFTMAX} (19.0\,M $\to$ 2.97\,M). The reference ignores every element with $x - \max <$ \texttt{diff\_min}, and \texttt{diff\_min} depends on the
+quantisation only. It is 0 for the 8 SOFTMAX of this model, so only the elements equal to the row maximum count, and they all get the
+same output $V(n)$, where $n$ is how many there are; the others get $-128$. $V(n)$ is computed once with the reference's formula, then read from a table.
+The last 2.5\,M cycles of this gain come from not writing the six unread outputs.
+\item \textbf{$PV$ in BATCH\_MATMUL} (all calls: 12.2\,M $\to$ 10.7\,M). After such a softmax, a row of $P$ holds its zero point (real value 0) and one
+other value $p$, so an output row is $(p - z_P)$ times the sum of the selected rows of $V$. If the row of $P$ is constant, the result
+is computed once per head and copied. This product alone gave only 0.6\,\%; cycle counters around each phase showed that the output
+rounding took 87 cycles per byte, so it was rewritten with fewer operations and the same result.
+\end{itemize}
+
+\textbf{Other kernels} (all bit-exact): RSQRT uses a 256-entry table built at Prepare time with TFLM's own function; large
 TRANSPOSE/RESHAPE copies run on the NPU (a GEMM with an identity matrix, multiplier $2^{30}$ and shift 1, is an exact copy).
 
 \textbf{Work at Prepare time} (inside \texttt{AllocateTensors()}, before the measured \texttt{Invoke()}; stated in the README as the TAs
-asked): the constant detection of rule 1, the constant softmax rows, and the RSQRT table. The graph passes of rules 2--4 run once, at the
+asked): the constant detection of rule 1, the constant softmax rows, the MEAN thresholds and the RSQRT table. The graph passes of rules 2--4 run once, at the
 first Eval, inside the first measured inference. No weights are rearranged and the model file is the original one.
 
 \subsection{Slide 8: evaluation}
 \begin{itemize}
 \item \textbf{Accuracy.} 5/5 golden tests PASS on the board. The host check builds the whole model on the PC twice (stock kernels; our
-kernels with a bit-exact C++ model of the NPU) and compares the outputs bit for bit: identical on the 5 public and on 100 random inputs.
+kernels with a bit-exact C++ model of the NPU) and compares the outputs bit for bit: identical on the 5 public and on 200 random inputs (two seeds).
 Nothing is approximated, so the accuracy is that of the original INT8 model. (The golden values themselves differ from the template's output
 in the 6th decimal on test case 2; that is the template's behaviour, within the 0.01\,\% tolerance.)
 \item \textbf{Latency.}
 \begin{tabular}[t]{@{}lrr@{}}
  & 5 samples (cycles) & per inference\\
 CPU template (specification's example output) & \TmplTotal & \TmplPerInf\\
-Final, graded build (board, no profiler) & \FinalTotal & \FinalPerInf\ (79.39--80.16\,M)\\
-Final, profiler on (board) & \ProfTotal & \ProfPerInf\ (79.68--80.43\,M)\\
+Step 2, graded build (board, no profiler) & \StepTwoTotal & \StepTwoPerInf\ (79.39--80.16\,M)\\
+Final, graded build (board, no profiler) & \FinalTotal & \FinalPerInf\ (53.13--54.91\,M)\\
+Final, profiler on (board) & \ProfTotal & \ProfPerInf\ (53.67--55.43\,M)\\
 \end{tabular}\\
-Speed-up: \TmplTotal\,/\,\FinalTotal\ $=$ 661.4, so \Speedup. Time: $79.6\,\mathrm{M}/65\,\mathrm{MHz} = 1.22$\,s.
+Speed-up: \TmplTotal\,/\,\FinalTotal\ $=$ 977.9, so \Speedup. Time: $53.8\,\mathrm{M}/65\,\mathrm{MHz} = 0.83$\,s.
 The graded configuration is the TAs' \texttt{project.mk} with no profiler: it is the build that is ranked, and the headline numbers come from it.
-The profiler adds 0.35\,\% (1.4\,M cycles over 5 samples).
+The profiler adds 1.0\,\% (2.6\,M cycles over 5 samples). The latency depends a little on the input, partly because the cost of $PV$
+follows how many rows of $P$ are not constant.
 \item \textbf{Utilisation} (post-route, Vivado 2024.1): NPU 7,780 LUT (12\,\% of 63,400), 6,330 FF, 51 RAMB36 $+$ 2 RAMB18
 (52 of 135 tiles), 145 DSP (60\,\% of 240); whole SoC 57.4\,\% LUT, 29.2\,\% FF, 52.6\,\% BRAM, 62.1\,\% DSP.
 \item \textbf{Timing.} 65\,MHz (period 15.385\,ns), WNS \WNS, WHS \WHS. The worst path is in the CPU (reset recovery, \texttt{cpu\_psr}
@@ -306,12 +332,12 @@ Cycles to compute one tile (M = 125, K = 512)? & $\lceil 125/2\rceil = 63$ group
 One FC 512$\to$512? & $512/16 = 32$ tiles $\times$ 8,064 $\approx$ 258k cycles; MACs $125\cdot512\cdot512 \approx 32.8$\,M $\Rightarrow$ $\approx$ 127 MAC/cycle.\\
 Rows of A per block for FFN2 (K = 2048)? & 32,768 words / 512 words per row $=$ 64 rows $\Rightarrow$ 2 blocks for 125 rows.\\
 Does the A block of a 512-wide layer fit? & $125 \times 512$\,B $=$ 62.5\,KiB $<$ 128\,KiB: yes, weights streamed once.\\
-Array efficiency per inference? & $2{,}387\,\mathrm{M} / (128 \times 21.98\,\mathrm{M}) \approx 2{,}387/2{,}813 \approx 0.85$.\\
-Speed-up? & $52.63\,\mathrm{G} / 79.6\,\mathrm{M} \approx 661$.\\
-Seconds per inference? & $79.6\,\mathrm{M} / 65\,\mathrm{M} \approx 1.22$\,s (template: $52.63\,\mathrm{G}/65\,\mathrm{M} \approx 810$\,s).\\
+Array efficiency per inference? & $2{,}371\,\mathrm{M} / (128 \times 21.75\,\mathrm{M}) \approx 2{,}371/2{,}784 \approx 0.85$.\\
+Speed-up? & $52.63\,\mathrm{G} / 53.8\,\mathrm{M} \approx 978$.\\
+Seconds per inference? & $53.8\,\mathrm{M} / 65\,\mathrm{M} \approx 0.83$\,s (template: $52.63\,\mathrm{G}/65\,\mathrm{M} \approx 810$\,s).\\
 Table build of one elementwise call? & $2 \times (256 + 9) \approx 530$ cycles (MUL: 256).\\
 Why not a $2\times32$ array? & 256 MAC $=$ 256 DSP48E1 $>$ 240 on the XC7A100T (the SoC already uses 149).\\
-How many RUNs for one BATCH\_MATMUL? & one per head: 8.\\
+How many RUNs for one $QK^{\top}$? & one per head: 8, so 16 for the two layers that need it.\\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -325,9 +351,13 @@ How many RUNs for one BATCH\_MATMUL? & one per head: 8.\\
 requantisation happens once per output, at the end. Weights, the large operand, are streamed exactly once per block.\\[3pt]
 \textbf{Why 2 rows $\times$ 16 columns?} Facts to build the answer on: 16 columns give one 16-byte output segment per row, which the
 writer sends as one 4-beat burst, and a tile is 16 weight rows; the array uses 128 DSPs, and doubling it would need 256, more than the
-240 of the device. After step 2 the GEMMs are 42.6\,\% of the time, so a larger array alone has a bounded gain (Amdahl).\\[3pt]
-\textbf{Why is softmax still on the CPU?} It was 1.8\,\% of the template and became large only after the other steps (23.8\,\% now). It runs
-an exact table kernel; a hardware softmax is the next step.\\[3pt]
+240 of the device. The GEMMs are 59.7\,\% of the time now, so a larger array alone has a bounded gain (Amdahl).\\[3pt]
+\textbf{Why is softmax still on the CPU?} It had become 23.8\,\% after step 2, but with \texttt{diff\_min} $= 0$ it only needs the maximum of each row
+and a count. In software it is now 5.5\,\%, without any change to the bitstream.\\[3pt]
+\textbf{You have an NPU: why is $PV$ on the CPU?} Because of the softmax, a row of $P$ holds only two values, so there is nothing to multiply:
+$PV$ is a sum of some rows of $V$. On the NPU it also needed copies and transposes to align $K = 125$. On the 5 public inputs, 78 to 89\,\% of the
+rows of $P$ are even constant, and those are computed once. BATCH\_MATMUL still runs on the NPU for $QK^{\top}$, and for any $P$ without this
+structure.\\[3pt]
 \textbf{How do you keep CPU and NPU coherent?} Software: \texttt{fence.i} (on this CPU a walk that writes back every dirty D-cache line)
 before each job, \texttt{cbo.inval} on the output's lines after it.
 \end{askbox}
@@ -337,11 +367,14 @@ before each job, \texttt{cbo.inval} on the output's lines after it.
 \textbf{Is skipping operators allowed?} Yes, under the TA answers of 2 and 3 Dec: the output must be identical for any input. Every rule
 depends only on the graph and the quantisation parameters, never on the values of the input.\\[3pt]
 \textbf{What if the attention mask changes?} The mask path rounds to the same value for a mask of 0 and of 1, so the plan holds for any
-mask. The 100 random inputs of the host check have random tokens and random contiguous masks (valid length 2 to 125), the
+mask. The random inputs of the host check have random tokens and random contiguous masks (valid length 2 to 125), the
 format the TAs announced for the hidden tests.\\[3pt]
 \textbf{How do you know the hardware is bit-exact?} Three levels: Verilator (the real RTL under random AXI timing, every byte compared with a
-C model that uses TFLite's own requantisation), the host check (whole model, 100 random inputs), the board (5/5).\\[3pt]
-\textbf{Where does the time go now?} GEMMs 42.6\,\%, softmax 23.8\,\%, elementwise 15.9\,\%, mean 11.1\,\%, data movement 5.4\,\%.
+C model that uses TFLite's own requantisation), the host check (whole model, 200 random inputs), the board (5/5).\\[3pt]
+\textbf{Does the softmax shortcut depend on the input?} No. \texttt{diff\_min} comes from the quantisation parameters of the model. If it were not 0, the
+kernel would use the general code. Each new kernel was also compared alone with the reference: MEAN on every possible sum, SOFTMAX on
+290\,k rows, $PV$ on 407\,k rows, the rounding on 40\,M values.\\[3pt]
+\textbf{Where does the time go now?} matrix products 59.7\,\%, elementwise 23.4\,\%, data movement 8.0\,\%, softmax 5.5\,\%, mean 1.8\,\%, other 1.6\,\%.
 \end{askbox}
 
 \begin{askbox}{Implementation and timing}
@@ -357,12 +390,14 @@ does 128 MAC per cycle with burst DMA, against 4 MAC per instruction for a Lab-2
 % =====================================================================
 \section{Limits of what was measured (say them if asked)}
 \begin{itemize}
-\item The latency on the slides is the graded configuration (no profiler, 13 Dec). The per-operator shares come from a second run of the same
-design with the profiler on (\ProfPerInf\ per inference); the profiler itself costs 0.35\,\%.
+\item The latency on the slides is the graded configuration (no profiler, 14 Dec; step 2: 13 Dec). The per-operator shares come from a second run of the same
+design with the profiler on (\ProfPerInf\ per inference); the profiler itself costs 1.0\,\%.
 \item ``Step 1'' (739\,M cycles) used bitstream v1, which did not meet timing ($-0.145$\,ns). It is shown as an intermediate measurement
 only; every final number comes from v3, which meets timing.
 \item The 85\,\% array efficiency counts all MACs issued, including identity GEMMs used for transposes and zero-padded $K$.
-\item The split of MEAN's cost between the row sums and the per-row rescale was not measured.
+\item Steps 1 and 2 were measured on one board and PC, step 3 on another of the same model. Step 2 measured again on the second one gives
+397,830,165 cycles, the same to within 0.02\,\%.
+\item The time that the MEAN thresholds add to Prepare was not measured.
 \item The CPU template's latency is the specification's example output; our own board run of the template on test case 0 gave
 52,635,691,786 cycles (profiler on), the same to within 0.001\,\%.
 \end{itemize}

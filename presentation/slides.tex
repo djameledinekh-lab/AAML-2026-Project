@@ -98,19 +98,19 @@ Kernels, evaluation & 7--8 & \SpeakerThree\\
 \textbf{Operator} & \textbf{Calls} & \textbf{Now runs on}\\
 \midrule
 FULLY\_CONNECTED$^{\dagger}$ & 50 & NPU GEMM engine\\
-BATCH\_MATMUL$^{\dagger}$ & 16 & NPU GEMM engine\\
+BATCH\_MATMUL$^{\dagger}$ & 16 & NPU GEMM engine; $PV$: CPU\\
 ADD, SUB, MUL, SQ.\_DIFF. & 162 & NPU EW engine (large ones)\\
-MEAN & 34 & NPU row sums + CPU rescale\\
+MEAN & 34 & NPU row sums + threshold table\\
 TRANSPOSE, RESHAPE & 65 & NPU copies / row \texttt{memcpy}\\
-SOFTMAX, RSQRT & 25 & exact table kernels (CPU)\\
+SOFTMAX, RSQRT & 25 & exact CPU kernels\\
 \midrule
-\multicolumn{3}{@{}l@{}}{358 calls in total; static plan: \textbf{62 skipped}, 7 filled with constants}\\
+\multicolumn{3}{@{}l@{}}{358 calls in total; static plan: \textbf{68 skipped}, 1 filled with a constant}\\
 \bottomrule
 \end{tabular}\\[0.2em]
 {\tiny $^{\dagger}$ required by the specification}
 \end{columns}
 \vspace{0.6em}
-\keymsg{the two required operators run on the NPU, and so does most of the rest; every result stays bit-exact.}
+\keymsg{the two required operators use the NPU, and so does most of the rest; every result stays bit-exact.}
 \end{frame}
 
 % ============================================================ 3  profiling
@@ -121,12 +121,13 @@ SOFTMAX, RSQRT & 25 & exact table kernels (CPU)\\
 \column{0.47\textwidth}
 \footnotesize
 \textbf{Loop, on the board:} (1) measure every operator (\texttt{mcycle} around each \texttt{Eval});
-(2) move the largest item to hardware, or skip it if its result is the same for every input;
+(2) move the largest item to hardware, skip it if its result is the same for every input, or find a cheaper exact method;
 (3) check bit-exactness and measure again.
 \column{0.49\textwidth}
 \footnotesize
 \textbf{Step 1:} FC + BMM were \textbf{93.5\,\%} $\to$ GEMM engine.\\[0.2em]
-\textbf{Step 2:} then the LayerNorm and residual arithmetic was \textbf{84.9\,\%} $\to$ elementwise engine.
+\textbf{Step 2:} then the LayerNorm and residual arithmetic was \textbf{84.9\,\%} $\to$ elementwise engine.\\[0.2em]
+\textbf{Step 3:} then softmax and mean were \textbf{34.9\,\%} $\to$ new exact CPU kernels, same bitstream.
 \end{columns}
 \vspace{0.5em}
 \keymsg{the bottleneck moves after every step, so we profiled again after every step.}
@@ -172,7 +173,7 @@ C = \mathrm{clamp}\Big(\mathrm{MBQM}\big(\textstyle\mathrm{bias} + \sum_k (A_{mk
 \end{tikzpicture}\\[0.4em]
 fetching a tile ($16\times512$\,B) takes $\approx$\,2.1k cycles, computing one $\approx$\,8.1k: the array never waits for weights.\\[0.5em]
 \textbf{Measured per inference} (NPU counters)\\
-182 RUNs $\cdot$ 2.39\,G MAC in 22.0\,M NPU cycles\\
+166 RUNs $\cdot$ 2.37\,G MAC in 21.7\,M NPU cycles\\
 = 109 MAC/cycle, \textbf{85\,\% of the 128 MAC/cycle peak}
 \end{columns}
 \end{frame}
@@ -201,7 +202,7 @@ SCALAR & attention scale, $\varepsilon$\\
 \bottomrule
 \end{tabular}\\[0.5em]
 \footnotesize\textbf{Row sums} of every output row are kept on chip: LayerNorm's MEAN reads them with \textbf{SUMRD} instead of a second pass over the data.\\[0.5em]
-\textbf{Measured per inference:} 130 EWRUNs, 8.68\,M elements in 8.84\,M engine cycles; elementwise share \textbf{84.9\,\% $\to$ 15.9\,\%}.
+\textbf{Measured per inference:} 130 EWRUNs, 8.68\,M elements in 8.84\,M engine cycles; the four operators went from \textbf{627\,M to 12.7\,M cycles}.
 \end{columns}
 \end{frame}
 
@@ -213,24 +214,26 @@ SCALAR & attention scale, $\varepsilon$\\
 \textbf{Static plan: skip what is identical for every input}\\[0.2em]
 \begin{enumerate}\setlength{\itemsep}{2pt}
 \item \textbf{Constant tensors.} A MUL/ADD/SUB by a constant is evaluated on all 256 int8 inputs; in 6 of 8 layers the attention scale rounds every score to one value, so the softmax output is constant.
-\item \textbf{Dead operators.} Their Q, K projections and $QK^{\top}$ are never needed.
+\item \textbf{Dead operators.} Their Q, K projections and $QK^{\top}$ are never needed, and their softmax output is not even written.
 \item \textbf{Row-identical tensors.} A constant $P$ makes all rows of $PV$ equal: one row is computed.
 \item \textbf{Index-0-only tensors.} Only token 0 ([CLS]) reaches the classifier: after the last attention, 1 row of 125 is computed.
 \end{enumerate}
 \vspace{0.2em}
-{\scriptsize Allowed by the TA rulings of 2 and 3 Dec (exact for any input); checked on 100 random inputs.}
+{\scriptsize Allowed by the TA rulings of 2 and 3 Dec (exact for any input); checked on 200 random inputs.}\\[0.4em]
+Per inference: \textbf{68 calls skipped}, 1 filled.
 \column{0.45\textwidth}
 \footnotesize
-\textbf{Exact fast kernels for the rest}
+\textbf{Step 3: exact CPU kernels} {\scriptsize(cycles, test case 0)}
 \begin{itemize}\setlength{\itemsep}{2pt}
-\item \textbf{SOFTMAX}: $\exp$ of the 256 possible $x-\max$ tabulated per call; exact 64-bit rescale
-\item \textbf{MEAN}: NPU row sums, else word-parallel sums
-\item \textbf{RSQRT}: 256-entry table of TFLM's own function
-\item \textbf{TRANSPOSE / RESHAPE}: large ones on the NPU (GEMM with an identity matrix)
-\item \textbf{driver}: parameter checks, cache write-back / invalidate, operand staging when alignment requires it
+\item \textbf{MEAN} \hfill \textbf{8.88\,M $\to$ 0.95\,M}\\
+the output only depends on the row sum: 255 thresholds and a binary search replace the float rescale
+\item \textbf{SOFTMAX} \hfill \textbf{19.0\,M $\to$ 2.97\,M}\\
+\texttt{diff\_min} $=0$: only the elements equal to the row maximum count, and their output depends only on how many they are: no $\exp$
+\item \textbf{$PV$ (in BMM)} \hfill \textbf{12.2\,M $\to$ 10.7\,M}\\
+each row of $P$ then holds two values: $PV$ is a sum of rows of $V$; same rounding in fewer operations
 \end{itemize}
 \vspace{0.3em}
-Per inference: \textbf{62 calls skipped}, 7 filled; 26 constant, 12 row-identical, 43 index-0-only tensors.
+{\scriptsize Also: RSQRT table; large TRANSPOSE / RESHAPE on the NPU (GEMM with an identity matrix).}
 \end{columns}
 \end{frame}
 
@@ -241,7 +244,7 @@ Per inference: \textbf{62 calls skipped}, 7 filled; 26 constant, 12 row-identica
 \begin{block}{Accuracy}
 \footnotesize
 \textbf{5/5} golden tests PASS on the board (65\,MHz)\\[0.3em]
-host check: outputs \textbf{bit-identical} to the stock TFLite Micro kernels on the 5 public and \textbf{100/100} random inputs\\[0.3em]
+host check: outputs \textbf{bit-identical} to the stock TFLite Micro kernels on the 5 public and \textbf{200/200} random inputs\\[0.3em]
 no approximation anywhere: accuracy is that of the original INT8 model
 \end{block}
 \column{0.34\textwidth}
@@ -251,7 +254,8 @@ no approximation anywhere: accuracy is that of the original INT8 model
  & cycles & time\\
 CPU template & \TmplPerInf & \TmplSec\\
 Step 1$^{*}$ & \StepOnePerInf & \StepOneSec\\
-\textbf{Final (v3)} & \textbf{\FinalPerInf} & \textbf{\FinalSec}\\
+Step 2 & \StepTwoPerInf & \StepTwoSec\\
+\textbf{Step 3, final} & \textbf{\FinalPerInf} & \textbf{\FinalSec}\\
 \end{tabular}\\[0.3em]
 \footnotesize 5 samples: \FinalTotal\ cycles\\
 $\Rightarrow$ \textbf{\Speedup$\times$ faster}\\[0.1em]
@@ -273,7 +277,7 @@ DSP & 145 & 62.1\,\%\\
 \vspace{0.4em}
 \scriptsize
 \textbf{Basic requirements:} FC and BMM on the NPU \ok\quad all golden tests pass \ok\quad clock a multiple of 5\,MHz \ok\quad slack $\ge 0$ \ok\\[0.4em]
-\keymsg{\Speedup$\times$ lower latency than the CPU template with bit-exact outputs and timing met; the remaining time is the GEMMs (42.6\,\%), softmax (23.8\,\%) and mean (11.1\,\%).}
+\keymsg{\Speedup$\times$ lower latency than the CPU template with bit-exact outputs and timing met; the remaining time is mostly the matrix products (59.7\,\%) and the elementwise operators (23.4\,\%).}
 \end{frame}
 
 % ============================================================ backup
@@ -310,25 +314,25 @@ offsets $a_{\mathrm{off}}, b_{\mathrm{off}}$; output multiplier, shift, zero poi
 \toprule
 operator & calls & cycles & share & runs on\\
 \midrule
-FULLY\_CONNECTED & 50 & 21,871,666 & 27.1\,\% & NPU (GEMM)\\
-SOFTMAX & 8 & 19,047,280 & 23.6\,\% & CPU (tables)\\
-BATCH\_MATMUL & 16 & 12,189,804 & 15.1\,\% & NPU (GEMM)\\
-MEAN & 34 & 8,875,273 & 11.0\,\% & CPU + row sums\\
-MUL & 60 & 4,945,120 & 6.1\,\% & NPU (EW)\\
-ADD & 67 & 4,609,092 & 5.7\,\% & NPU (EW)\\
-TRANSPOSE & 32 & 2,338,908 & 2.9\,\% & NPU / CPU\\
-RESHAPE & 33 & 1,979,584 & 2.4\,\% & NPU / CPU\\
-SUB & 18 & 1,615,620 & 2.0\,\% & NPU (EW)\\
-SQUARED\_DIFF. & 17 & 1,552,382 & 1.9\,\% & NPU (EW)\\
-others (7 types) & 23 & 876,393 & 1.1\,\% & CPU\\
+FULLY\_CONNECTED & 50 & 21,765,199 & 39.7\,\% & NPU (GEMM)\\
+BATCH\_MATMUL & 16 & 10,662,117 & 19.4\,\% & NPU; $PV$: CPU\\
+MUL & 60 & 4,944,979 & 9.0\,\% & NPU (EW)\\
+ADD & 67 & 4,613,815 & 8.4\,\% & NPU (EW)\\
+SOFTMAX & 8 & 2,967,870 & 5.4\,\% & CPU\\
+TRANSPOSE & 32 & 2,359,032 & 4.3\,\% & NPU / CPU\\
+RESHAPE & 33 & 2,004,583 & 3.6\,\% & NPU / CPU\\
+SUB & 18 & 1,616,045 & 2.9\,\% & NPU (EW)\\
+SQUARED\_DIFF. & 17 & 1,547,999 & 2.8\,\% & NPU (EW)\\
+MEAN & 34 & 952,958 & 1.7\,\% & CPU + row sums\\
+others (7 types) & 23 & 877,172 & 1.6\,\% & CPU\\
 \bottomrule
 \end{tabular}\\[0.2em]
-{\tiny share of Invoke (80.43\,M cycles); the profiled operators cover 79.90\,M (99.3\,\%).}
+{\tiny share of Invoke (54.81\,M cycles); the profiled operators cover 54.31\,M (99.1\,\%).}
 \column{0.37\textwidth}
 \footnotesize
 \textbf{CPU template, same test case} (52.64\,G cycles):\\
 FULLY\_CONNECTED 88.8\,\%, BATCH\_MATMUL 4.6\,\%, SOFTMAX 1.8\,\%, ADD 1.6\,\%, MUL 1.0\,\%, MEAN 0.7\,\%, SQUARED\_DIFF.\ 0.5\,\%, SUB 0.5\,\%.\\[0.6em]
-\textbf{Next targets:} softmax and mean, still on the CPU (about 35\,\% together); then the GEMMs (a wider array).
+\textbf{Next targets:} the matrix products (a higher clock: the DSPs left do not allow a twice larger array); then softmax and $PV$ in one pass, without writing $P$.
 \end{columns}
 \end{frame}
 
@@ -359,11 +363,13 @@ a higher clock (70\,MHz) would need changes in the CPU.
 directed GEMMs (partial tiles, $M=1$, $K=2048$ with blocking, A reuse) and elementwise jobs; every output byte compared with a C model
 that calls TFLite's own requantisation.
 \item \textbf{Software (host).} The whole BERT-Medium model built on the PC twice: stock kernels, and all our kernels with a bit-exact C++ model of the
-NPU instructions; 5 public and 100 random inputs give identical outputs, bit for bit.
+NPU instructions; 5 public and 200 random inputs give identical outputs, bit for bit.
+\item \textbf{New CPU kernels, one by one (host).} Each against the reference's own code: MEAN on 28.7\,M sums (every possible one),
+SOFTMAX on 290\,k rows, $PV$ on 407\,k rows, the rounding on 40\,M values: 0 wrong.
 \item \textbf{Board.} \texttt{make prog \&\& make run}: 5/5 golden tests PASS.
 \end{enumerate}
 \vspace{0.5em}
-Nothing is approximated: every kernel reproduces the integer arithmetic of the TFLite Micro reference kernel it replaces.
+Nothing is approximated: every kernel gives the same output bytes as the TFLite Micro reference kernel it replaces.
 \end{frame}
 
 \end{document}

@@ -1,7 +1,7 @@
 % =============================================================================
 %  speech.tex -- the spoken text of the 5-minute final presentation, slide by
 %  slide, with the speaker of each part (team.tex) and a time budget.
-%  About 590 words: about 4 min 30 s at 130 words per minute, which leaves 30 s of
+%  About 600 words: about 4 min 40 s at 130 words per minute, which leaves 20 s of
 %  margin under the 5-minute limit. The first block is the opening.
 %  Every number in it is on the slides and in ../docs/RESULTS.md.
 % =============================================================================
@@ -55,7 +55,7 @@ Part & Slides & Speaker\\
 \end{tabular}
 
 \smallskip
-\textbf{How to use it.} Read it aloud twice with a timer; the target is 4:30. Speak to the room, not to the
+\textbf{How to use it.} Read it aloud twice with a timer; the target is 4:40. Speak to the room, not to the
 slide. If the clock runs short, say only the \textbf{bold} sentence of each remaining slide.
 The text below is a script, not a requirement: rephrase freely, keep the numbers.
 
@@ -63,29 +63,30 @@ The text below is a script, not a requirement: rephrase freely, keep the numbers
 \begin{slidebox}{1: title (opening)}{\SpeakerOne}{0:00--0:20}
 Good morning. We are Team 3, \MemberA\ and \MemberB.
 We accelerated the INT8 BERT-Medium model on the TinyRISC-V SoC.
-\textbf{One inference now takes 79.6 million cycles, 1.22 seconds, instead of 52.6 billion cycles on the CPU template:
-661 times faster, and every output is bit-exact.}
+\textbf{One inference now takes 53.8 million cycles, 0.83 seconds, instead of 52.6 billion cycles on the CPU template:
+978 times faster, and every output is bit-exact.}
 \end{slidebox}
 
 % ------------------------------------------------------------------ 2
 \begin{slidebox}{2: task assignment and accelerated items}{\SpeakerOne}{0:20--0:50}
 \cue{left table} This table shows which part each of us is responsible for; each of us presents their own part.
-\cue{right table} \textbf{The two required operators, fully connected and batch matmul, run on the GEMM engine of our NPU.}
+\cue{right table} \textbf{The two required operators, fully connected and batch matmul, use the GEMM engine of our NPU.}
 The elementwise arithmetic of LayerNorm and the residuals runs on a second engine.
-And 62 of the 358 operator calls of an inference are not executed at all.
+And 68 of the 358 operator calls of an inference are not executed at all.
 \end{slidebox}
 
 % ------------------------------------------------------------------ 3
 \begin{slidebox}{3: profiling strategy}{\SpeakerOne}{0:50--1:30}
 Our strategy: time every operator on the board, accelerate the largest one, measure again.
 \cue{top bar} In the CPU template, matrix products are 93.5 percent of the time, so the first step was the GEMM engine.
-\cue{middle bar} After that, elementwise arithmetic, mostly LayerNorm, was 85 percent, so the second step was an elementwise engine.
-\cue{bottom bar} \textbf{In the final design no single operator dominates any more: the bottleneck moved after every step.}
+\cue{second bar} After that, elementwise arithmetic, mostly LayerNorm, was 85 percent, so the second step was an elementwise engine.
+\cue{third bar} Then softmax and mean, still on the CPU, were 35 percent, so the third step was new software on the same hardware.
+\cue{bottom bar} \textbf{The bottleneck moved after every step, and now it is the matrix products again.}
 \handover{\SpeakerTwo}
 \end{slidebox}
 
 % ------------------------------------------------------------------ 4
-\begin{slidebox}{4: hardware architecture}{\SpeakerTwo}{1:30--2:00}
+\begin{slidebox}{4: hardware architecture}{\SpeakerTwo}{1:30--1:55}
 The CPU drives the NPU with custom instructions.
 \textbf{The NPU has two engines, the GEMM engine on top and the elementwise engine below, which share an AXI4 burst
 reader and writer to DDR3.}
@@ -93,7 +94,7 @@ The NPU bypasses the data cache, so the driver keeps memory coherent around each
 \end{slidebox}
 
 % ------------------------------------------------------------------ 5
-\begin{slidebox}{5: GEMM engine}{\SpeakerTwo}{2:00--2:45}
+\begin{slidebox}{5: GEMM engine}{\SpeakerTwo}{1:55--2:40}
 \textbf{One RUN instruction computes a whole quantized matrix product}, including bias, zero points and
 requantisation: one fully connected layer is one instruction.
 The core is an output-stationary array of 2 by 16 processing elements, each a 4-wide int8 dot product:
@@ -104,7 +105,7 @@ never waits for DDR3. Over a whole inference the array runs at 85 percent of its
 \end{slidebox}
 
 % ------------------------------------------------------------------ 6
-\begin{slidebox}{6: elementwise engine and row sums}{\SpeakerTwo}{2:45--3:20}
+\begin{slidebox}{6: elementwise engine and row sums}{\SpeakerTwo}{2:40--3:15}
 TFLite rescales each input of an add or a subtract separately,
 and that rescaling depends on a single int8 value.
 \textbf{So the engine first computes the 256 possible values into two tables; after that, each element costs two
@@ -114,27 +115,27 @@ It also keeps the sum of every output row, so LayerNorm's mean needs no second p
 \end{slidebox}
 
 % ------------------------------------------------------------------ 7
-\begin{slidebox}{7: kernel optimisations and the static plan}{\SpeakerThree}{3:20--4:05}
-In software, the largest gain is work we skip, and only where the result is identical for every input.
-First: a multiplication by a constant can be tested on all 256 int8 inputs. In six of the eight layers the attention
-scale rounds every score to the same value, so the softmax output is a constant.
-Second: the Q and K projections that feed it are then dead.
-Third: with a constant attention matrix, all rows of P times V are equal, so we compute one.
-Fourth: only token zero reaches the classifier, so the last layer computes one row out of 125.
-\textbf{The rest runs on exact table kernels, and we checked bit-exactness on 100 random inputs.}
+\begin{slidebox}{7: kernel optimisations and the static plan}{\SpeakerThree}{3:15--4:10}
+\cue{left} First, we skip the work whose result is identical for every input.
+In six of the eight layers, the attention scale rounds every score to the same value: the softmax output is a constant,
+and the Q and K projections are never needed.
+In the last layer, only token zero is used, so we compute one row out of 125.
+\cue{right} \textbf{Then we wrote three cheaper CPU kernels that give exactly the same result, for 32 percent fewer cycles.}
+Mean: a table of 255 thresholds replaces the float arithmetic.
+Softmax: with the quantisation of this model, only the largest elements of a row count, so there is no exponential to compute.
+P times V then becomes a sum of rows of V.
 \end{slidebox}
 
 % ------------------------------------------------------------------ 8
-\begin{slidebox}{8: evaluation (closing)}{\SpeakerThree}{4:05--4:30}
+\begin{slidebox}{8: evaluation (closing)}{\SpeakerThree}{4:10--4:40}
 All five golden tests pass on the board, and the outputs are identical, bit for bit, to the stock kernels,
 so the accuracy is that of the original model.
-\textbf{Latency drops from 52.6 billion to 79.6 million cycles per inference: 661 times.}
+\textbf{Latency drops from 52.6 billion to 53.8 million cycles per inference: 978 times.}
 The NPU uses about 7,800 LUTs and 145 DSPs, and timing is met at 65 megahertz.
-What remains is the GEMMs, softmax and mean. Thank you.
+What remains is mostly the matrix products. Thank you.
 \end{slidebox}
 
 \vfill
-{\small\color{black!60} Numbers in this text: \texttt{numbers.tex} and \texttt{../docs/RESULTS.md}. If the graded configuration
-(no profiler) is measured before the talk and differs, update \texttt{numbers.tex}, slide 1 and slide 8, and this text.}
+{\small\color{black!60} Numbers in this text: \texttt{numbers.tex} and \texttt{../docs/RESULTS.md} (graded configuration, board run of 14 Dec 2026).}
 
 \end{document}
