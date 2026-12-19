@@ -59,8 +59,8 @@ Platform/sw/tflm_patches/            patched TFLM kernels (copied over TFLM at b
 Platform/sw/host/                    PC build of the model for bit-exact checks
 Platform/sw/app/tflm_runner.cc       attaches the static plan; prints NPU stats
 docs/                                design documents and measured results
-presentation/                        slides, briefing and spoken text
-submission/                          the files uploaded to E3 (repo link, slides PDF)
+presentation/                        slides (LaTeX source and PDF)
+submission/                          the files uploaded to E3 (team_3.txt with the repository link, slides PDF)
 ```
 
 ## Documentation
@@ -76,7 +76,7 @@ All the documents below are also in one PDF:
 | [`docs/ew-engine-walkthrough.md`](docs/ew-engine-walkthrough.md) | Elementwise engine and row sums |
 | [`docs/software-walkthrough.md`](docs/software-walkthrough.md) | Static plan, kernels and driver |
 | [`docs/RESULTS.md`](docs/RESULTS.md) | Measured latency, profile, utilisation and timing |
-| [`presentation/`](presentation/) | Final presentation: slides, briefing and spoken text (LaTeX sources and PDFs); the slides PDF is also in `submission/` |
+| [`presentation/`](presentation/) | Final presentation slides (LaTeX source and PDF); the PDF is also in `submission/` |
 
 ## Additional Comment
 
@@ -91,8 +91,12 @@ All the documents below are also in one PDF:
   `Platform/sw/tflm_patches/` (`reference/batch_matmul.h`,
   `reference/fully_connected.h` and the kernel files of the operators listed
   in `docs/DESIGN.md`), and `Platform/sw/app/tflm_runner.cc` (attaches the
-  static plan before `AllocateTensors()` and prints the NPU statistics under
-  `OP_PROFILE`).
+  static plan before `AllocateTensors()`, prints the NPU statistics under
+  `OP_PROFILE`, and resets newlib's malloc top pad, which `crt0` leaves
+  uninitialised in `.sbss`: without it, depending on what the previous
+  program left in DDR3, `printf("%f")` can print the golden-test values as NUL
+  bytes; see the comment there). The measured region (`mcycle` around
+  `Invoke()`) is unchanged.
 * Work that is skipped is skipped only when the output is provably identical
   for every input (static analysis of the graph and of the quantisation
   parameters; `Platform/sw/project/bert_plan.h` documents each rule).

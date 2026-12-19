@@ -30,7 +30,7 @@ uint32_t OpProfiler::BeginEvent(const char* tag) {
     event_cycles_[handle] = 0;
   }
   ++event_count_;
-  // Lecture du compteur en dernier : le coût du profileur reste hors de la mesure.
+  // The counter is read last, so the profiler's own cost stays outside the measurement.
   if (handle < kMaxEvents) event_start_[handle] = perf_get_mcycle64();
   return handle;
 }
@@ -49,7 +49,7 @@ void OpProfiler::EndEvent(uint32_t handle) {
 
 namespace {
 
-// newlib-nano : ni %f ni %llu. Pourcentage en dixièmes, en entiers.
+// newlib-nano has neither %f nor %llu: the percentage is printed in tenths, with integers.
 void print_permille(uint64_t part, uint64_t total) {
   const uint32_t pm = total ? (uint32_t)((part * 1000ULL) / total) : 0;
   printf("%3u.%u%%", (unsigned)(pm / 10), (unsigned)(pm % 10));
@@ -66,7 +66,7 @@ void OpProfiler::Print(uint64_t total_cycles, const char* const* detail_filters,
            (unsigned)(event_count_ - kMaxEvents), kMaxEvents);
   }
 
-  // Tri par cycles décroissants (sélection, au plus 32 types).
+  // Sort by decreasing cycles (selection sort, at most 32 types).
   int order[kMaxTypes];
   for (int i = 0; i < type_count_; ++i) order[i] = i;
   for (int i = 0; i < type_count_; ++i) {

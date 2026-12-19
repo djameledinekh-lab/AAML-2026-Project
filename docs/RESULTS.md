@@ -79,6 +79,19 @@ BATCH_MATMUL from 11,575,510 to 10,662,117. Host check: 5/5 public inputs and
 200/200 random inputs (seeds 7 and 2026) bit-identical; `masked_test`: 407,241
 rows, 0 wrong; `requant_test`: 40,000,000 values, 0 wrong.
 
+Re-check of `main`, 18 Dec 2026 (the PC and board of 13 Dec; fresh clone with
+the distributed `project.mk`; bitstream rebuilt from the repository with
+`make prog`: WNS +0.211 ns, WHS +0.013 ns, all constraints met). Host check:
+5/5 public inputs, 100/100 random inputs (seed 7) and 200/200 (seed 2026,
+lengths 2 to 125) bit-identical. On the board, commit `7cf72f7` gave 5/5 PASS
+and 269,208,832 cycles, but printed the `Actual=` and `Golden=` values as NUL
+bytes: newlib's `__malloc_top_pad` is never initialised (see
+[`software-walkthrough.md`](software-walkthrough.md), section 6). With
+`mallopt(M_TOP_PAD, 0)` in `tflm_runner.cc`: 5/5 PASS, all values printed,
+268,850,268 cycles, within 0.1 % of the measurement above (263,170,316,212 /
+268,850,268 = 979x). Per test case: 54,231,364 / 53,085,821 / 53,151,450 /
+53,533,505 / 54,848,128 cycles.
+
 ## 2. Per-operator profile
 
 ### CPU template (test case 0, 52.64 G cycles; board, 12 Dec 2026, stock kernels + OP_PROFILE)

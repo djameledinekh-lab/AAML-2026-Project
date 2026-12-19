@@ -123,4 +123,9 @@ spaces, add `OUT=<directory without spaces>`.
   the previous program left in DDR3. Our state is kept in larger structs
   (`bert_plan.cc`, `fast_ops.cc`). Check a build with
   `riscv64-unknown-elf-objdump -t build/sw/main.elf | grep sbss`: only the
-  variables of the template, TFLM and newlib may appear.
+  variables of the template, TFLM and newlib may appear. One of newlib's,
+  `__malloc_top_pad` (the padding `malloc` adds to each request for heap
+  space, normally 0), held 0x0740c1ea on the board on 18 Dec, more than the
+  64 MB heap: every `malloc` failed, and `printf("%f")` printed the
+  golden-test values as NUL bytes (the verdicts and cycles were right).
+  `tflm_runner.cc` therefore calls `mallopt(M_TOP_PAD, 0)` before the tests.

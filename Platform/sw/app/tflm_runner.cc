@@ -1,5 +1,6 @@
 #include "tflm_runner.h"
 
+#include <malloc.h>  // mallopt (see tflm_run_inference)
 #include <stdint.h>
 #include <stdio.h>
 
@@ -32,8 +33,8 @@ namespace {
 alignas(16) uint8_t tensor_arena[TENSOR_ARENA_SIZE];
 
 #if defined(OP_PROFILE) && OP_PROFILE
-// Pas d'objet global à constructeur : le linker script ne garde pas
-// .init_array, la vtable ne serait jamais posée. Construction à l'exécution.
+// No global object with a constructor: the linker script does not keep
+// .init_array, so the vtable would never be set. Constructed at run time.
 alignas(OpProfiler) uint8_t g_op_profiler_buf[sizeof(OpProfiler)];
 OpProfiler* g_op_profiler = nullptr;
 const char* const kProfileDetail[] = {"FULLY_CONNECTED", "BATCH_MATMUL"};
@@ -52,6 +53,15 @@ void print_duration(uint64_t cycles) {
 }  // namespace
 
 void tflm_run_inference(void) {
+  // newlib's malloc pads every heap request with __malloc_top_pad (default 0).
+  // That variable is in .sbss, which crt0 does not zero (it clears .bss only),
+  // so it starts with whatever the previous program left in DDR3. On the board
+  // it was measured at 0x0740c1ea (about 122 MB, more than the 64 MB heap):
+  // every malloc then failed, and printf("%f") wrote its digits through a null
+  // pointer, so the golden-test lines printed NUL bytes instead of the values.
+  // mallopt() sets it to its intended value. Outside the measured Invoke().
+  mallopt(M_TOP_PAD, 0);
+
   reset_profile_state();
 
   printf("\n=== TFLM Functional Verification ===\n");

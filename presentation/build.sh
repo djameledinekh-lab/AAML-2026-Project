@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  build.sh -- compile the presentation documents to PDF.
+#  build.sh -- compile the presentation slides to PDF.
 #
-#  Usage:   ./build.sh                # slides, briefing and speech
-#           ./build.sh slides         # only the given document(s)
+#  Usage:   ./build.sh                # slides.tex -> slides.pdf
+#           ./build.sh <name> ...     # the given .tex file(s) of this folder
 #
 #  Each <name>.tex is compiled to <name>.pdf in this folder. slides.pdf is
 #  also copied to ../submission/ (the slides uploaded to E3).
@@ -38,7 +38,7 @@ compile() {
 }
 
 docs=("$@")
-[ "${#docs[@]}" -eq 0 ] && docs=(slides briefing speech)
+[ "${#docs[@]}" -eq 0 ] && docs=(slides)
 
 status=0
 for d in "${docs[@]}"; do
