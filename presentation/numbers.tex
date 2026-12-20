@@ -22,11 +22,13 @@
 
 % ---- Step 3 = final design: same bitstream v3, new CPU kernels; graded
 %      configuration (the TAs' project.mk, no profiler), board run of
-%      14 Dec 2026 (the headline: this is what is ranked) ---------------------
-\newcommand{\FinalTotal}{269{,}117{,}974}   % 5 samples
-\newcommand{\FinalPerInf}{53.8\,M}          % 53.13-54.91 M per sample
+%      18 Dec 2026 on main with the malloc top pad reset (the headline). The
+%      ranking uses the total of the 5 inferences divided by the clock. ------
+\newcommand{\FinalTotal}{268{,}850{,}268}   % 5 samples
+\newcommand{\FinalTotalSec}{4.14\,s}        % 268,850,268 / 65 MHz = 4.136 s
+\newcommand{\FinalPerInf}{53.8\,M}          % 53.09-54.85 M per sample
 \newcommand{\FinalSec}{0.83\,s}
-\newcommand{\Speedup}{978}                  % 263,170,316,212 / 269,117,974 = 977.9
+\newcommand{\Speedup}{979}                  % 263,170,316,212 / 268,850,268 = 978.9
 
 % ---- Same design with the per-operator profiler on (OP_PROFILE), board run of
 %      14 Dec 2026: the source of every profile share on the slides ------------
