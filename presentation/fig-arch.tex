@@ -23,10 +23,10 @@
   \draw[tblue,line width=0.9pt,rounded corners=4pt] (2.85,0.05) rectangle (13.65,5.35);
   \node[anchor=north east,font=\scriptsize\bfseries,text=tblue] at (13.6,5.33) {NPU (\texttt{NPU.v})};
   % control: configuration registers and the three FSMs of the GEMM path
-  \node[blk,minimum width=8.1cm,minimum height=0.55cm] (ctl) at (8.05,4.72)
-       {\textbf{control}: config registers (SETREG) $\cdot$ fetch planner $\cdot$ compute sequencer $\cdot$ drain};
+  \node[blk,minimum width=7.8cm,minimum height=0.55cm] (ctl) at (7.95,4.72)
+       {\textbf{control}: config registers $\cdot$ fetch planner $\cdot$ compute sequencer $\cdot$ drain};
   \draw[flow] (cpu.east |- ctl.west) -- (ctl.west);
-  \node[lbl,anchor=north] at (3.42,4.66) {CUSTOM-0};
+  \node[lbl,anchor=north] at (3.44,4.66) {CUSTOM-0};
   % shared AXI4 engines (left: reads, right: writes)
   \node[blk,minimum width=1.45cm,minimum height=3.35cm] (rd) at (3.9,2.35)
        {\textbf{AXI4}\\\textbf{burst}\\\textbf{reader}\\[3pt]{\tiny $\le$\,256 beats}\\{\tiny no 4\,KiB}\\{\tiny crossing}};
